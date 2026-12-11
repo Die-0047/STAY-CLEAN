@@ -1,0 +1,174 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidTimeHHmm(val) {
+      return val is string && val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isValidTrackerState(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.dayMode is string && data.dayMode in ['weekday', 'sunday'] &&
+             data.themeMode is string && data.themeMode in ['dark', 'light'] &&
+             data.countdownTitle is string && data.countdownTitle.size() >= 1 && data.countdownTitle.size() <= 40 &&
+             isValidIsoDate(data.countdownDateIso) &&
+             data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 100000 &&
+             isValidIsoDate(data.lastActiveDate) &&
+             data.waterMl is int && data.waterMl >= 0 && data.waterMl <= 10000 &&
+             data.top1 is string && data.top1.size() <= 200 &&
+             data.top2 is string && data.top2.size() <= 200 &&
+             data.top3 is string && data.top3.size() <= 200 &&
+             data.check1Done is bool &&
+             data.check2Done is bool &&
+             data.check3Done is bool &&
+             data.check4Done is bool &&
+             data.check5Done is bool &&
+             data.check6Done is bool &&
+             data.eyeRestEnabled is bool &&
+             data.scratchNotes is string && data.scratchNotes.size() <= 8000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidScheduleBlock(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.dayMode is string && data.dayMode in ['weekday', 'sunday'] &&
+             isValidTimeHHmm(data.startTime) &&
+             isValidTimeHHmm(data.endTime) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.blockType is string && data.blockType in ['routine', 'study', 'break', 'games', 'noscreen', 'workout', 'sleep'] &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidScratchStroke(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.colorHex is string && data.colorHex.size() >= 7 && data.colorHex.size() <= 9 && data.colorHex.matches('^#[0-9A-Fa-f]{6,8}$') &&
+             data.strokeWidth is number && data.strokeWidth > 0 && data.strokeWidth <= 40 &&
+             data.eraser is bool &&
+             data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 100000 &&
+             data.points is list && data.points.size() >= 1 && data.points.size() <= 800 &&
+             data.points[0] is map &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // User-scoped Aspect Tracker state document
+    match /users/{userId}/state/{stateId} {
+      allow get: if isOwner(userId) && isValidId(stateId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       stateId == 'tracker' &&
+                       incoming().keys().hasAll([
+                         'userId', 'dayMode', 'themeMode', 'countdownTitle', 'countdownDateIso',
+                         'streakCount', 'lastActiveDate', 'waterMl', 'top1', 'top2', 'top3',
+                         'check1Done', 'check2Done', 'check3Done', 'check4Done', 'check5Done', 'check6Done',
+                         'eyeRestEnabled', 'scratchNotes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'dayMode', 'themeMode', 'countdownTitle', 'countdownDateIso',
+                         'streakCount', 'lastActiveDate', 'waterMl', 'top1', 'top2', 'top3',
+                         'check1Done', 'check2Done', 'check3Done', 'check4Done', 'check5Done', 'check6Done',
+                         'eyeRestEnabled', 'scratchNotes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTrackerState(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       stateId == 'tracker' &&
+                       isValidTrackerState(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Update display preferences (day mode / theme / eye rest / countdown)
+                         incoming().diff(existing()).affectedKeys().hasOnly(['dayMode', 'themeMode', 'countdownTitle', 'countdownDateIso', 'eyeRestEnabled', 'updatedAt']) ||
+                         // Action: Update daily habits, water, top 3, or day completion / midnight rollover
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'streakCount', 'lastActiveDate', 'waterMl', 'top1', 'top2', 'top3',
+                           'check1Done', 'check2Done', 'check3Done', 'check4Done', 'check5Done', 'check6Done', 'updatedAt'
+                         ]) ||
+                         // Action: Update quick recall scratch notes
+                         incoming().diff(existing()).affectedKeys().hasOnly(['scratchNotes', 'updatedAt'])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(stateId);
+    }
+
+    // User-scoped Schedule Blocks subcollection
+    match /users/{userId}/schedule/{blockId} {
+      allow get: if isOwner(userId) && isValidId(blockId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(blockId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'dayMode', 'startTime', 'endTime', 'title', 'blockType', 'sortOrder', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'dayMode', 'startTime', 'endTime', 'title', 'blockType', 'sortOrder', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidScheduleBlock(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(blockId) &&
+                       isValidScheduleBlock(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'dayMode', 'startTime', 'endTime', 'title', 'blockType', 'sortOrder', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(blockId);
+    }
+
+    // User-scoped Finger Scratch Canvas strokes subcollection
+    match /users/{userId}/scratchStrokes/{strokeId} {
+      allow get: if isOwner(userId) && isValidId(strokeId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(strokeId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'colorHex', 'strokeWidth', 'eraser', 'orderIndex', 'points', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'colorHex', 'strokeWidth', 'eraser', 'orderIndex', 'points', 'createdAt'
+                       ]) &&
+                       isValidScratchStroke(incoming(), userId);
+
+      allow update: if false; // Strokes are immutable; undo or clear deletes stroke docs
+
+      allow delete: if isOwner(userId) && isValidId(strokeId);
+    }
+  }
+}

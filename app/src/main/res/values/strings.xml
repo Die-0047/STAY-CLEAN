@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Aspect Tracker</string>
+    <string name="header_title">ASPECT TRACKER</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_in_subtitle">Sync your daily schedule, focus streaks, water intake, and scratchpad safely to the cloud.</string>
+    <string name="nav_schedule">Schedule</string>
+    <string name="nav_timer">Timer</string>
+    <string name="nav_shield">Shield</string>
+    <string name="nav_scratch">Scratch</string>
+    <string name="nav_streak">Streak</string>
+    <string name="shield_accessibility_label">Aspect Tracker Focus Shield</string>
+    <string name="shield_accessibility_description">Detects distracting apps, short-form feeds (Reels and Shorts), and blocked browser URLs to show mindful pauses and focus blocks. All usage data stays 100% locally on your device.</string>
+    <string name="widget_schedule_description">Live NOW schedule block, countdown, and streak widget</string>
+    <string name="qs_tile_focus_shield">Focus Shield</string>
+</resources>

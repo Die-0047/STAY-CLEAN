@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Kunal's Daily Command — Feb 17 Board Countdown</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-card {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(56, 189, 248, 0.16);
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(12px);
+    }
+    html:not(.dark) .glass-card {
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+    .active-glow {
+      border-color: rgba(34, 211, 238, 0.75) !important;
+      box-shadow: 0 0 22px rgba(34, 211, 238, 0.22), inset 0 0 12px rgba(34, 211, 238, 0.08);
+    }
+    html:not(.dark) .active-glow {
+      border-color: #0284c7 !important;
+      box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.2);
+      background: #f0f9ff;
+    }
+    #scratchCanvas {
+      touch-action: none;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen pb-24 transition-colors duration-200 selection:bg-cyan-500/30">
+  <!-- Ambient Cinematic Background (Dark Mode Only) -->
+  <div class="fixed inset-0 pointer-events-none overflow-hidden dark:block hidden -z-10">
+    <div class="absolute -top-24 -left-24 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl"></div>
+    <div class="absolute top-1/3 -right-24 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl"></div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 backdrop-blur-md bg-slate-950/85 dark:bg-slate-950/85 border-b border-slate-800/80 px-4 py-3 transition-colors" id="topHeader">
+    <div class="max-w-3xl mx-auto flex items-center justify-between gap-2">
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight">DAILY COMMAND</h1>
+          <span id="febCountdownBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30"></span>
+        </div>
+        <p id="liveClockText" class="text-xs text-slate-400 mt-0.5 font-medium"></p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="dayModeToggle" type="button" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 transition flex items-center gap-1.5" title="Switch Weekday / Sunday Mock Test">
+          <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+          <span id="dayModeLabel">Weekday</span>
+        </button>
+        <button id="themeToggle" type="button" class="p-2 rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:text-white transition" title="Toggle Dark / Whiteboard Theme" aria-label="Toggle theme">
+          <i data-lucide="sun" id="themeIcon" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- In-Page Toast / Alert Banner -->
+  <div id="toastContainer" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+  <!-- Main Content -->
+  <main class="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+    <!-- Live Active Block Banner -->
+    <section id="nowBanner" class="glass-card rounded-2xl p-4 active-glow">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/40">
+              <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span> Now
+            </span>
+            <span id="nowTimeRange" class="text-xs font-semibold text-slate-400"></span>
+          </div>
+          <h2 id="nowTitle" class="text-lg sm:text-xl font-bold mt-1 truncate"></h2>
+          <p id="nextBlockText" class="text-xs text-slate-400 mt-1"></p>
+        </div>
+        <div class="text-right shrink-0">
+          <div id="nowRemaining" class="text-2xl sm:text-3xl font-extrabold text-cyan-400 tabular-nums"></div>
+          <div class="text-[11px] text-slate-400 font-medium">left in block</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1: SCHEDULE -->
+    <section id="tab-schedule" class="tab-panel space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400">Daily Schedule</h3>
+        <div class="flex items-center gap-2">
+          <button id="editScheduleBtn" type="button" class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-700 hover:border-cyan-500/50 transition flex items-center gap-1">
+            <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+            <span id="editBtnText">Edit</span>
+          </button>
+          <button id="resetScheduleBtn" type="button" class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-700 hover:border-rose-500/50 text-slate-400 hover:text-rose-400 transition hidden">
+            Reset Default
+          </button>
+        </div>
+      </div>
+      <div id="scheduleList" class="space-y-2.5"></div>
+    </section>
+
+    <!-- TAB 2: TIMER & ALERTS -->
+    <section id="tab-timer" class="tab-panel hidden space-y-4">
+      <div class="glass-card rounded-2xl p-5 text-center space-y-4">
+        <div class="flex flex-wrap justify-center gap-2" id="timerPresets">
+          <button type="button" data-mode="40-10" class="preset-btn text-xs font-semibold px-3 py-1.5 rounded-full border border-cyan-500 bg-cyan-500/20 text-cyan-300">40/10 Deep Focus</button>
+          <button type="button" data-mode="25-5" class="preset-btn text-xs font-semibold px-3 py-1.5 rounded-full border border-slate-700 text-slate-300">25/5 Blind Recall</button>
+          <button type="button" data-mode="60-workout" class="preset-btn text-xs font-semibold px-3 py-1.5 rounded-full border border-slate-700 text-slate-300">8–9 PM Workout (60m)</button>
+          <button type="button" data-mode="180-mock" class="preset-btn text-xs font-semibold px-3 py-1.5 rounded-full border border-slate-700 text-slate-300">3h Mock Exam</button>
+        </div>
+
+        <div>
+          <div id="timerPhaseLabel" class="text-xs font-bold uppercase tracking-widest text-amber-400">Focus Phase</div>
+          <div id="timerDisplay" class="text-5xl sm:text-6xl font-extrabold tabular-nums tracking-tight my-2">40:00</div>
+          <p id="timerSubtext" class="text-xs text-slate-400">DND on, 1 tab open, solve &amp; recall on paper</p>
+        </div>
+
+        <div class="flex items-center justify-center gap-3">
+          <button id="timerStartBtn" type="button" class="px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm transition flex items-center gap-2">
+            <i data-lucide="play" class="w-4 h-4"></i>
+            <span id="timerStartLabel">Start</span>
+          </button>
+          <button id="timerResetBtn" type="button" class="px-4 py-2.5 rounded-xl border border-slate-700 hover:border-slate-500 font-semibold text-sm transition flex items-center gap-1.5">
+            <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Reset
+          </button>
+        </div>
+      </div>
+
+      <!-- Eye Rest & Daily Alerts Card -->
+      <div class="glass-card rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h4 class="text-sm font-bold flex items-center gap-2">
+              <i data-lucide="eye" class="w-4 h-4 text-cyan-400"></i> 20-20-20 Eye-Rest Ping
+            </h4>
+            <p class="text-xs text-slate-400 mt-0.5">Chimes &amp; vibrates every 25 min during study</p>
+          </div>
+          <button id="eyeRestToggle" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold border border-cyan-500/40 bg-cyan-500/15 text-cyan-300">ON</button>
+        </div>
+
+        <div class="border-t border-slate-800 pt-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 class="text-sm font-bold flex items-center gap-2">
+              <i data-lucide="bell-ring" class="w-4 h-4 text-amber-400"></i> 6 PM No-Screen &amp; 8 PM Workout
+            </h4>
+            <p class="text-xs text-slate-400 mt-0.5">In-app chime/vibration + Android Calendar .ics file</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="testChimeBtn" type="button" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-cyan-500/50 transition">Test Chime</button>
+            <button id="downloadIcsBtn" type="button" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 transition flex items-center gap-1.5">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i> .ICS Reminders
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SCRATCH ZONE (DRAWING + TEXT) -->
+    <section id="tab-scratch" class="tab-panel hidden space-y-3">
+      <div class="glass-card rounded-2xl p-3 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-bold flex items-center gap-1.5">
+            <i data-lucide="pen-tool" class="w-4 h-4 text-cyan-400"></i> Finger Scratch Canvas
+          </h3>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-color="#22d3ee" class="pen-color w-6 h-6 rounded-full bg-cyan-400 ring-2 ring-white" title="Cyan pen"></button>
+            <button type="button" data-color="#f87171" class="pen-color w-6 h-6 rounded-full bg-rose-400" title="Red pen"></button>
+            <button type="button" data-color="#f8fafc" class="pen-color w-6 h-6 rounded-full bg-slate-100 border border-slate-500" title="White pen"></button>
+            <button type="button" data-color="#0f172a" class="pen-color w-6 h-6 rounded-full bg-slate-900 border border-slate-500" title="Black pen"></button>
+            <button id="eraserBtn" type="button" class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-700 ml-1">Eraser</button>
+            <button id="clearCanvasBtn" type="button" class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/10">Clear</button>
+          </div>
+        </div>
+        <div class="relative w-full h-64 sm:h-72 rounded-xl overflow-hidden border border-slate-700 bg-slate-900" id="canvasWrapper">
+          <canvas id="scratchCanvas" class="w-full h-full block"></canvas>
+        </div>
+      </div>
+
+      <div class="glass-card rounded-2xl p-3 space-y-2">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold flex items-center gap-1.5">
+            <i data-lucide="file-text" class="w-4 h-4 text-amber-400"></i> Quick Recall Notes
+          </h3>
+          <button id="clearNotesBtn" type="button" class="text-xs text-slate-400 hover:text-rose-400 font-semibold">Clear Notes</button>
+        </div>
+        <textarea id="scratchNotes" rows="4" placeholder="Type formulas, valencies, or blind-recall points here (auto-saved)..." class="w-full rounded-xl bg-slate-900/70 dark:bg-slate-900/70 border border-slate-700 p-3 text-sm focus:outline-none focus:border-cyan-400 resize-y"></textarea>
+      </div>
+    </section>
+
+    <!-- TAB 4: STREAK, TOP 3 & CHECKBOXES -->
+    <section id="tab-streak" class="tab-panel hidden space-y-4">
+      <!-- Streak & Feb 17 Card -->
+      <div class="glass-card rounded-2xl p-4">
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="p-2.5 rounded-xl bg-slate-900/60 dark:bg-slate-900/60 border border-slate-800">
+            <div id="streakCount" class="text-2xl font-extrabold text-amber-400">0</div>
+            <div class="text-[11px] text-slate-400 font-semibold">Day Streak</div>
+          </div>
+          <div class="p-2.5 rounded-xl bg-slate-900/60 dark:bg-slate-900/60 border border-slate-800">
+            <div id="daysToFeb17" class="text-2xl font-extrabold text-cyan-400">0</div>
+            <div class="text-[11px] text-slate-400 font-semibold">Days to 17 Feb</div>
+          </div>
+          <div class="p-2.5 rounded-xl bg-slate-900/60 dark:bg-slate-900/60 border border-slate-800">
+            <div id="todayScore" class="text-2xl font-extrabold text-emerald-400">0/6</div>
+            <div class="text-[11px] text-slate-400 font-semibold">Today (4+ Streak)</div>
+          </div>
+        </div>
+        <div class="mt-3 flex items-center justify-between gap-2 text-xs text-slate-400">
+          <span>Auto-resets at midnight (4/6+ keeps streak)</span>
+          <button id="completeDayBtn" type="button" class="font-bold px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition shrink-0">Complete Day</button>
+        </div>
+      </div>
+
+      <!-- Today's Top 3 -->
+      <div class="glass-card rounded-2xl p-4 space-y-2.5">
+        <h3 class="text-sm font-bold text-rose-400 uppercase tracking-wider">Today's Top 3 Targets</h3>
+        <input id="top1" type="text" placeholder="1. Priority target (e.g. Maths Ch. 6 proofs)" class="top-input w-full rounded-xl bg-slate-900/60 border border-slate-700 px-3 py-2 text-sm focus:outline-none focus:border-cyan-400" />
+        <input id="top2" type="text" placeholder="2. Chemistry equations / valencies recall" class="top-input w-full rounded-xl bg-slate-900/60 border border-slate-700 px-3 py-2 text-sm focus:outline-none focus:border-cyan-400" />
+        <input id="top3" type="text" placeholder="3. SST / Language revision" class="top-input w-full rounded-xl bg-slate-900/60 border border-slate-700 px-3 py-2 text-sm focus:outline-none focus:border-cyan-400" />
+      </div>
+
+      <!-- Water Tracker -->
+      <div class="glass-card rounded-2xl p-4 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold flex items-center gap-1.5">
+            <i data-lucide="droplets" class="w-4 h-4 text-cyan-400"></i> Water Intake
+          </h3>
+          <span id="waterText" class="text-sm font-extrabold text-cyan-400">0 / 3500 ml</span>
+        </div>
+        <div class="w-full h-3 rounded-full bg-slate-800 overflow-hidden">
+          <div id="waterBar" class="h-full bg-cyan-400 transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <div class="flex items-center gap-2 pt-1">
+          <button id="addWaterBtn" type="button" class="flex-1 py-2 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 font-bold text-xs hover:bg-cyan-500/30 transition">+250 ml</button>
+          <button id="subWaterBtn" type="button" class="px-4 py-2 rounded-xl border border-slate-700 text-slate-400 font-bold text-xs hover:text-white transition">-250 ml</button>
+        </div>
+      </div>
+
+      <!-- Daily Checkboxes -->
+      <div class="glass-card rounded-2xl p-4 space-y-2.5">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400">Daily Checkboxes</h3>
+        <div id="checkboxList" class="space-y-2"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Edit Block Modal -->
+  <div id="editModal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="glass-card rounded-2xl w-full max-w-sm p-5 space-y-4">
+      <h3 class="text-base font-bold">Edit Schedule Block</h3>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs text-slate-400 font-semibold block mb-1">Start (24h)</label>
+          <input id="editStart" type="time" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-400 font-semibold block mb-1">End (24h)</label>
+          <input id="editEnd" type="time" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+        </div>
+      </div>
+      <div>
+        <label class="text-xs text-slate-400 font-semibold block mb-1">Activity Title</label>
+        <input id="editTitle" type="text" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="cancelEditBtn" type="button" class="px-4 py-2 rounded-xl border border-slate-700 text-xs font-semibold">Cancel</button>
+        <button id="saveEditBtn" type="button" class="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 text-xs font-bold">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Android Thumb-Friendly Bottom Nav -->
+  <nav class="fixed bottom-0 inset-x-0 z-40 backdrop-blur-md bg-slate-950/90 border-t border-slate-800 px-2 py-1.5" id="bottomNav">
+    <div class="max-w-3xl mx-auto grid grid-cols-4 gap-1">
+      <button type="button" data-tab="schedule" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-cyan-400 font-bold">
+        <i data-lucide="calendar-clock" class="w-5 h-5"></i>
+        <span class="text-[11px] mt-0.5">Schedule</span>
+      </button>
+      <button type="button" data-tab="timer" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400 font-medium">
+        <i data-lucide="timer" class="w-5 h-5"></i>
+        <span class="text-[11px] mt-0.5">Timer</span>
+      </button>
+      <button type="button" data-tab="scratch" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400 font-medium">
+        <i data-lucide="pen-square" class="w-5 h-5"></i>
+        <span class="text-[11px] mt-0.5">Scratch</span>
+      </button>
+      <button type="button" data-tab="streak" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400 font-medium">
+        <i data-lucide="flame" class="w-5 h-5"></i>
+        <span class="text-[11px] mt-0.5">Streak</span>
+      </button>
+    </div>
+  </nav>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'kunal_daily_command_v1';
+
+      const DEFAULT_WEEKDAY = [
+        { id: 'w1', start: '07:00', end: '08:00', title: 'Water, Stretch, Breakfast', type: 'routine' },
+        { id: 'w2', start: '08:00', end: '09:30', title: 'Study (Paper Recall)', type: 'study' },
+        { id: 'w3', start: '09:30', end: '10:15', title: 'Bath + Break', type: 'break' },
+        { id: 'w4', start: '10:15', end: '12:00', title: 'Study (Written Practice)', type: 'study' },
+        { id: 'w5', start: '12:00', end: '13:00', title: 'Lunch + Rest', type: 'break' },
+        { id: 'w6', start: '13:00', end: '14:30', title: 'Study (Active Recall)', type: 'study' },
+        { id: 'w7', start: '14:30', end: '14:45', title: 'Break + Water', type: 'break' },
+        { id: 'w8', start: '14:45', end: '16:00', title: 'Study (Review & Wrap-Up)', type: 'study' },
+        { id: 'w9', start: '16:00', end: '18:00', title: 'Games (2 hrs)', type: 'games' },
+        { id: 'w10', start: '18:00', end: '19:00', title: 'No-Screen Hour', type: 'noscreen' },
+        { id: 'w11', start: '19:00', end: '19:50', title: 'Light Revision', type: 'study' },
+        { id: 'w12', start: '20:00', end: '21:00', title: 'Exercise / Boxing + Knee Stretch', type: 'workout' },
+        { id: 'w13', start: '22:30', end: '23:00', title: 'Sleep (<11 PM)', type: 'sleep' }
+      ];
+
+      const DEFAULT_SUNDAY = [
+        { id: 's1', start: '07:30', end: '08:45', title: 'Water, Stretch, Breakfast', type: 'routine' },
+        { id: 's2', start: '09:00', end: '12:00', title: 'Timed 3h Board Mock Test', type: 'study' },
+        { id: 's3', start: '12:00', end: '12:30', title: 'Mock Error Check & Analysis', type: 'study' },
+        { id: 's4', start: '12:30', end: '14:00', title: 'Lunch + Long Rest', type: 'break' },
+        { id: 's5', start: '14:00', end: '16:00', title: 'Weak-Topic Fix (Paper Recall)', type: 'study' },
+        { id: 's6', start: '16:00', end: '18:00', title: 'Games (2 hrs)', type: 'games' },
+        { id: 's7', start: '18:00', end: '19:00', title: 'No-Screen Hour', type: 'noscreen' },
+        { id: 's8', start: '19:00', end: '19:50', title: 'Light Formula & Valency Review', type: 'study' },
+        { id: 's9', start: '20:00', end: '21:00', title: 'Exercise / Mobility + Stretch', type: 'workout' },
+        { id: 's10', start: '22:30', end: '23:00', title: 'Sleep (<11 PM)', type: 'sleep' }
+      ];
+
+      const DEFAULT_CHECKS = [
+        { id: 'c1', label: '6h Study (DND + 1 Tab + Paper)', done: false },
+        { id: 'c2', label: '3–3.5L Water', done: false },
+        { id: 'c3', label: 'Protein in Meals', done: false },
+        { id: 'c4', label: '1h No-Screen Before Workout', done: false },
+        { id: 'c5', label: 'Knee Warm-up + Stretch', done: false },
+        { id: 'c6', label: 'Sleep Before 11 PM', done: false }
+      ];
+
+      function getLocalDateKey(d = new Date()) {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      }
+
+      function loadState() {
+        const fallback = {
+          theme: 'dark',
+          dayMode: new Date().getDay() === 0 ? 'sunday' : 'weekday',
+          weekdaySchedule: JSON.parse(JSON.stringify(DEFAULT_WEEKDAY)),
+          sundaySchedule: JSON.parse(JSON.stringify(DEFAULT_SUNDAY)),
+          checks: JSON.parse(JSON.stringify(DEFAULT_CHECKS)),
+          waterMl: 0,
+          top3: ['', '', ''],
+          streak: 0,
+          lastActiveDate: getLocalDateKey(),
+          eyeRestEnabled: true,
+          scratchNotes: '',
+          scratchImage: '',
+          firedAlertsToday: {}
+        };
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return fallback;
+          const parsed = JSON.parse(raw);
+          return Object.assign(fallback, parsed);
+        } catch (e) {
+          return fallback;
+        }
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {}
+      }
+
+      let state = loadState();
+      let isEditMode = false;
+      let editingBlockId = null;
+
+      // Audio + Vibration helper
+      function playChime(type = 'normal') {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            const now = ctx.currentTime;
+            const freqs = type === 'alert' ? [587.33, 880, 1174.66] : [523.25, 659.25];
+            freqs.forEach((f, idx) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'sine';
+              osc.frequency.setValueAtTime(f, now + idx * 0.14);
+              gain.gain.setValueAtTime(0.18, now + idx * 0.14);
+              gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.35);
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start(now + idx * 0.14);
+              osc.stop(now + idx * 0.14 + 0.36);
+            });
+          }
+        } catch (e) {}
+        try {
+          if (navigator.vibrate) {
+            navigator.vibrate(type === 'alert' ? [200, 100, 200, 100, 200] : [140, 80, 140]);
+          }
+        } catch (e) {}
+      }
+
+      function showToast(msg, accent = 'cyan') {
+        const container = document.getElementById('toastContainer');
+        const el = document.createElement('div');
+        const borderCls = accent === 'amber' ? 'border-amber-400/60 bg-slate-900/95 text-amber-200' : 'border-cyan-400/60 bg-slate-900/95 text-cyan-100';
+        el.className = `pointer-events-auto px-4 py-3 rounded-xl border ${borderCls} shadow-xl text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 transition-all`;
+        el.textContent = msg;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          setTimeout(() => el.remove(), 250);
+        }, 4200);
+      }
+
+      // Midnight auto-reset & streak evaluation
+      function checkMidnightRollover() {
+        const todayKey = getLocalDateKey();
+        if (state.lastActiveDate && state.lastActiveDate !== todayKey) {
+          const doneCount = state.checks.filter(c => c.done).length;
+          if (doneCount >= 4) {
+            state.streak += 1;
+          } else {
+            state.streak = 0;
+          }
+          state.checks.forEach(c => { c.done = false; });
+          state.waterMl = 0;
+          state.firedAlertsToday = {};
+          state.lastActiveDate = todayKey;
+          saveState();
+          renderStreakTab();
+          showToast(`New day! Yesterday logged (${doneCount}/6). Streak: ${state.streak}`, 'amber');
+        }
+      }
+
+      // Feb 17 Countdown
+      function getDaysToFeb17() {
+        const now = new Date();
+        const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        let targetYear = now.getFullYear();
+        let target = new Date(targetYear, 1, 17); // Month 1 = Feb
+        if (todayMidnight > target) {
+          target = new Date(targetYear + 1, 1, 17);
+        }
+        const diffDays = Math.ceil((target - todayMidnight) / (1000 * 60 * 60 * 24));
+        return Math.max(0, diffDays);
+      }
+
+      // Theme application
+      function applyTheme() {
+        const root = document.documentElement;
+        const body = document.body;
+        const header = document.getElementById('topHeader');
+        const nav = document.getElementById('bottomNav');
+        const icon = document.getElementById('themeIcon');
+        if (state.theme === 'dark') {
+          root.classList.add('dark');
+          body.className = 'bg-slate-950 text-slate-100 min-h-screen pb-24 transition-colors duration-200 selection:bg-cyan-500/30';
+          header.className = 'sticky top-0 z-30 backdrop-blur-md bg-slate-950/85 border-b border-slate-800/80 px-4 py-3 transition-colors';
+          nav.className = 'fixed bottom-0 inset-x-0 z-40 backdrop-blur-md bg-slate-950/90 border-t border-slate-800 px-2 py-1.5';
+          icon.setAttribute('data-lucide', 'sun');
+        } else {
+          root.classList.remove('dark');
+          body.className = 'bg-slate-100 text-slate-900 min-h-screen pb-24 transition-colors duration-200 selection:bg-sky-200';
+          header.className = 'sticky top-0 z-30 backdrop-blur-md bg-white/90 border-b border-slate-200 px-4 py-3 transition-colors';
+          nav.className = 'fixed bottom-0 inset-x-0 z-40 backdrop-blur-md bg-white/95 border-t border-slate-200 px-2 py-1.5';
+          icon.setAttribute('data-lucide', 'moon');
+        }
+        lucide.createIcons();
+      }
+
+      function parseMinutes(hhmm) {
+        const [h, m] = hhmm.split(':').map(Number);
+        return h * 60 + m;
+      }
+
+      function format12h(hhmm) {
+        const [h, m] = hhmm.split(':').map(Number);
+        const suffix = h >= 12 ? 'PM' : 'AM';
+        const h12 = h % 12 === 0 ? 12 : h % 12;
+        return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+      }
+
+      function getCurrentSchedule() {
+        return state.dayMode === 'sunday' ? state.sundaySchedule : state.weekdaySchedule;
+      }
+
+      function updateLiveClockAndNow() {
+        checkMidnightRollover();
+        const now = new Date();
+        const nowMins = now.getHours() * 60 + now.getMinutes();
+        const daysLeft = getDaysToFeb17();
+
+        document.getElementById('febCountdownBadge').textContent = `${daysLeft}d to 17 Feb`;
+        document.getElementById('daysToFeb17').textContent = daysLeft;
+
+        const dateStr = now.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+        const timeStr = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        document.getElementById('liveClockText').textContent = `${dateStr} • ${timeStr}`;
+
+        // 6:00 PM & 8:00 PM in-app alert checks
+        const todayKey = getLocalDateKey(now);
+        if (now.getHours() === 18 && now.getMinutes() === 0 && !state.firedAlertsToday[todayKey + '_18']) {
+          state.firedAlertsToday[todayKey + '_18'] = true;
+          saveState();
+          playChime('alert');
+          showToast('6:00 PM — No-Screen Hour! Rest your eyes & step offline.', 'amber');
+        }
+        if (now.getHours() === 20 && now.getMinutes() === 0 && !state.firedAlertsToday[todayKey + '_20']) {
+          state.firedAlertsToday[todayKey + '_20'] = true;
+          saveState();
+          playChime('alert');
+          showToast('8:00 PM — Workout & Boxing Time! Start with 7m knee warm-up.', 'amber');
+        }
+
+        const list = getCurrentSchedule();
+        let activeIdx = -1;
+        for (let i = 0; i < list.length; i++) {
+          const s = parseMinutes(list[i].start);
+          const e = parseMinutes(list[i].end);
+          if (nowMins >= s && nowMins < e) {
+            activeIdx = i;
+            break;
+          }
+        }
+
+        const nowTitle = document.getElementById('nowTitle');
+        const nowRange = document.getElementById('nowTimeRange');
+        const nowRem = document.getElementById('nowRemaining');
+        const nextText = document.getElementById('nextBlockText');
+
+        if (activeIdx !== -1) {
+          const active = list[activeIdx];
+          const rem = parseMinutes(active.end) - nowMins;
+          nowTitle.textContent = active.title;
+          nowRange.textContent = `${format12h(active.start)} – ${format12h(active.end)}`;
+          nowRem.textContent = `${rem}m`;
+          const next = list[activeIdx + 1];
+          nextText.textContent = next ? `Next: ${format12h(next.start)} — ${next.title}` : 'Final block of the day';
+        } else {
+          const upcoming = list.find(b => parseMinutes(b.start) > nowMins);
+          if (upcoming) {
+            const until = parseMinutes(upcoming.start) - nowMins;
+            nowTitle.textContent = 'Transition / Free Time';
+            nowRange.textContent = 'Between blocks';
+            nowRem.textContent = `${until}m`;
+            nextText.textContent = `Up next at ${format12h(upcoming.start)}: ${upcoming.title}`;
+          } else {
+            nowTitle.textContent = 'Rest & Sleep (<11 PM)';
+            nowRange.textContent = 'After 11:00 PM';
+            nowRem.textContent = 'Zzz';
+            nextText.textContent = 'Resetting checkboxes at midnight';
+          }
+        }
+
+        renderScheduleList(activeIdx);
+      }
+
+      function renderScheduleList(activeIdx = -1) {
+        const container = document.getElementById('scheduleList');
+        const list = getCurrentSchedule();
+        const now = new Date();
+        const nowMins = now.getHours() * 60 + now.getMinutes();
+
+        if (activeIdx === -1) {
+          activeIdx = list.findIndex(b => nowMins >= parseMinutes(b.start) && nowMins < parseMinutes(b.end));
+        }
+
+        container.innerHTML = '';
+        list.forEach((item, idx) => {
+          const isActive = idx === activeIdx;
+          const card = document.createElement('div');
+          card.className = `glass-card rounded-xl p-3.5 flex items-center justify-between gap-3 transition ${isActive ? 'active-glow' : ''}`;
+
+          const left = document.createElement('div');
+          left.className = 'min-w-0 flex-1';
+
+          const timeRow = document.createElement('div');
+          timeRow.className = 'flex items-center gap-2';
+          const timeSpan = document.createElement('span');
+          timeSpan.className = `text-xs font-bold tabular-nums ${isActive ? 'text-cyan-400' : 'text-sky-500 dark:text-cyan-300/80'}`;
+          timeSpan.textContent = `${format12h(item.start)} – ${format12h(item.end)}`;
+          timeRow.appendChild(timeSpan);
+
+          if (isActive) {
+            const badge = document.createElement('span');
+            badge.className = 'text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300';
+            badge.textContent = 'Active';
+            timeRow.appendChild(badge);
+          }
+
+          const titleEl = document.createElement('div');
+          titleEl.className = 'text-sm font-semibold mt-0.5 truncate';
+          titleEl.textContent = item.title;
+
+          left.appendChild(timeRow);
+          left.appendChild(titleEl);
+          card.appendChild(left);
+
+          const actions = document.createElement('div');
+          actions.className = 'flex items-center gap-1.5 shrink-0';
+
+          if (isEditMode) {
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'px-2.5 py-1.5 rounded-lg border border-slate-600 text-xs font-semibold hover:border-cyan-400 transition';
+            editBtn.textContent = 'Edit';
+            editBtn.addEventListener('click', () => openEditModal(item));
+            actions.appendChild(editBtn);
+          } else if (item.type === 'study' || item.type === 'workout') {
+            const focusBtn = document.createElement('button');
+            focusBtn.type = 'button';
+            focusBtn.className = 'px-2.5 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 dark:text-cyan-300 text-xs font-bold hover:bg-cyan-500/25 transition';
+            focusBtn.textContent = item.type === 'workout' ? '8 PM Timer' : 'Focus';
+            focusBtn.addEventListener('click', () => {
+              switchTab('timer');
+              if (item.type === 'workout') {
+                setTimerMode('60-workout');
+              } else {
+                setTimerMode('40-10');
+              }
+            });
+            actions.appendChild(focusBtn);
+          }
+
+          card.appendChild(actions);
+          container.appendChild(card);
+        });
+      }
+
+      // Edit Modal
+      function openEditModal(item) {
+        editingBlockId = item.id;
+        document.getElementById('editStart').value = item.start;
+        document.getElementById('editEnd').value = item.end;
+        document.getElementById('editTitle').value = item.title;
+        const modal = document.getElementById('editModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+
+      function closeEditModal() {
+        const modal = document.getElementById('editModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        editingBlockId = null;
+      }
+
+      document.getElementById('cancelEditBtn').addEventListener('click', closeEditModal);
+      document.getElementById('saveEditBtn').addEventListener('click', () => {
+        const s = document.getElementById('editStart').value;
+        const e = document.getElementById('editEnd').value;
+        const t = document.getElementById('editTitle').value.trim();
+        if (!s || !e || !t) {
+          showToast('Please enter start time, end time, and title.', 'amber');
+          return;
+        }
+        const list = getCurrentSchedule();
+        const target = list.find(b => b.id === editingBlockId);
+        if (target) {
+          target.start = s;
+          target.end = e;
+          target.title = t;
+          saveState();
+          updateLiveClockAndNow();
+          showToast('Schedule block updated!');
+        }
+        closeEditModal();
+      });
+
+      document.getElementById('editScheduleBtn').addEventListener('click', () => {
+        isEditMode = !isEditMode;
+        document.getElementById('editBtnText').textContent = isEditMode ? 'Done' : 'Edit';
+        document.getElementById('resetScheduleBtn').classList.toggle('hidden', !isEditMode);
+        renderScheduleList();
+      });
+
+      document.getElementById('resetScheduleBtn').addEventListener('click', () => {
+        if (state.dayMode === 'sunday') {
+          state.sundaySchedule = JSON.parse(JSON.stringify(DEFAULT_SUNDAY));
+        } else {
+          state.weekdaySchedule = JSON.parse(JSON.stringify(DEFAULT_WEEKDAY));
+        }
+        saveState();
+        updateLiveClockAndNow();
+        showToast('Schedule reset to default.');
+      });
+
+      document.getElementById('dayModeToggle').addEventListener('click', () => {
+        state.dayMode = state.dayMode === 'weekday' ? 'sunday' : 'weekday';
+        document.getElementById('dayModeLabel').textContent = state.dayMode === 'sunday' ? 'Sunday Mock' : 'Weekday';
+        saveState();
+        updateLiveClockAndNow();
+      });
+
+      document.getElementById('themeToggle').addEventListener('click', () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        saveState();
+        applyTheme();
+      });
+
+      // Tabs
+      function switchTab(tabName) {
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+        document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+        document.querySelectorAll('.nav-btn').forEach(btn => {
+          const active = btn.dataset.tab === tabName;
+          btn.className = `nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl ${active ? 'text-cyan-400 font-bold' : 'text-slate-400 font-medium'}`;
+        });
+        if (tabName === 'scratch') {
+          resizeCanvas();
+        }
+      }
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      // Timer logic
+      const TIMER_MODES = {
+        '40-10': { work: 40 * 60, rest: 10 * 60, label: 'Deep Focus (40/10)', sub: 'DND on, 1 tab open, solve & recall on paper' },
+        '25-5': { work: 25 * 60, rest: 5 * 60, label: 'Read & Blind Recall (25/5)', sub: '25m read/solve → 5m blind written recall' },
+        '60-workout': { work: 60 * 60, rest: 0, label: '8–9 PM Workout Timer', sub: '7m knee warm-up → Boxing/Strength → 8m stretch' },
+        '180-mock': { work: 180 * 60, rest: 0, label: '3h Board Mock Exam', sub: 'Full timed exam simulation — no notes' }
+      };
+      let timerMode = '40-10';
+      let timerPhase = 'work';
+      let timerSecondsLeft = TIMER_MODES['40-10'].work;
+      let timerInterval = null;
+      let studyElapsedForEye = 0;
+
+      function formatMMSS(sec) {
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = sec % 60;
+        if (h > 0) {
+          return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+
+      function updateTimerUI() {
+        document.getElementById('timerDisplay').textContent = formatMMSS(timerSecondsLeft);
+        const cfg = TIMER_MODES[timerMode];
+        document.getElementById('timerPhaseLabel').textContent = timerPhase === 'work' ? cfg.label : 'Break / Blind Recall';
+        document.getElementById('timerSubtext').textContent = cfg.sub;
+        document.getElementById('timerStartLabel').textContent = timerInterval ? 'Pause' : 'Start';
+      }
+
+      function setTimerMode(mode) {
+        if (timerInterval) {
+          clearInterval(timerInterval);
+          timerInterval = null;
+        }
+        timerMode = mode;
+        timerPhase = 'work';
+        timerSecondsLeft = TIMER_MODES[mode].work;
+        studyElapsedForEye = 0;
+        document.querySelectorAll('.preset-btn').forEach(b => {
+          const active = b.dataset.mode === mode;
+          b.className = active
+            ? 'preset-btn text-xs font-semibold px-3 py-1.5 rounded-full border border-cyan-500 bg-cyan-500/20 text-cyan-300'
+            : 'preset-btn text-xs font-semibold px-3 py-1.5 rounded-full border border-slate-700 text-slate-400';
+        });
+        updateTimerUI();
+      }
+
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => setTimerMode(btn.dataset.mode));
+      });
+
+      document.getElementById('timerStartBtn').addEventListener('click', () => {
+        if (timerInterval) {
+          clearInterval(timerInterval);
+          timerInterval = null;
+          updateTimerUI();
+          return;
+        }
+        playChime('normal');
+        timerInterval = setInterval(() => {
+          if (timerSecondsLeft > 0) {
+            timerSecondsLeft -= 1;
+            if (state.eyeRestEnabled && timerPhase === 'work' && timerMode !== '60-workout') {
+              studyElapsedForEye += 1;
+              if (studyElapsedForEye > 0 && studyElapsedForEye % (25 * 60) === 0) {
+                playChime('alert');
+                showToast('20-20-20 Eye Break! Look 20 ft away for 20 seconds.', 'amber');
+              }
+            }
+          } else {
+            const cfg = TIMER_MODES[timerMode];
+            if (timerPhase === 'work' && cfg.rest > 0) {
+              timerPhase = 'rest';
+              timerSecondsLeft = cfg.rest;
+              playChime('alert');
+              showToast('Focus block complete! Switch to Break / Blind Recall.', 'amber');
+            } else {
+              clearInterval(timerInterval);
+              timerInterval = null;
+              playChime('alert');
+              showToast('Timer complete! Great session.', 'cyan');
+            }
+          }
+          updateTimerUI();
+        }, 1000);
+        updateTimerUI();
+      });
+
+      document.getElementById('timerResetBtn').addEventListener('click', () => setTimerMode(timerMode));
+
+      document.getElementById('eyeRestToggle').addEventListener('click', () => {
+        state.eyeRestEnabled = !state.eyeRestEnabled;
+        saveState();
+        const btn = document.getElementById('eyeRestToggle');
+        btn.textContent = state.eyeRestEnabled ? 'ON' : 'OFF';
+        btn.className = state.eyeRestEnabled
+          ? 'px-3 py-1.5 rounded-lg text-xs font-bold border border-cyan-500/40 bg-cyan-500/15 text-cyan-300'
+          : 'px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-700 text-slate-400';
+      });
+
+      document.getElementById('testChimeBtn').addEventListener('click', () => {
+        playChime('alert');
+        showToast('Sound & vibration test triggered!');
+      });
+
+      // Download .ics calendar file for 6 PM No-Screen & 8 PM Workout
+      document.getElementById('downloadIcsBtn').addEventListener('click', () => {
+        const now = new Date();
+        const dtStamp = now.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+        const y = now.getFullYear();
+        const m = String(now.getMonth() + 1).padStart(2, '0');
+        const d = String(now.getDate()).padStart(2, '0');
+        const ics = [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//Kunal Daily Command//EN',
+          'BEGIN:VEVENT',
+          `UID:noscreen-${y}${m}${d}@kunal.local`,
+          `DTSTAMP:${dtStamp}`,
+          `DTSTART:${y}${m}${d}T180000`,
+          `DTEND:${y}${m}${d}T190000`,
+          'RRULE:FREQ=DAILY;UNTIL=20270217T235959Z',
+          'SUMMARY:No-Screen Hour (Rest Eyes)',
+          'DESCRIPTION:1 hour offline before Light Revision and 8 PM Workout.',
+          'BEGIN:VALARM',
+          'TRIGGER:-PT0M',
+          'ACTION:DISPLAY',
+          'DESCRIPTION:No-Screen Hour starts now!',
+          'END:VALARM',
+          'END:VEVENT',
+          'BEGIN:VEVENT',
+          `UID:workout-${y}${m}${d}@kunal.local`,
+          `DTSTAMP:${dtStamp}`,
+          `DTSTART:${y}${m}${d}T200000`,
+          `DTEND:${y}${m}${d}T210000`,
+          'RRULE:FREQ=DAILY;UNTIL=20270217T235959Z',
+          'SUMMARY:Exercise / Boxing + Knee Stretch',
+          'DESCRIPTION:7m knee warm-up, boxing/strength, 8m static stretch.',
+          'BEGIN:VALARM',
+          'TRIGGER:-PT0M',
+          'ACTION:DISPLAY',
+          'DESCRIPTION:8:00 PM Workout Time!',
+          'END:VALARM',
+          'END:VEVENT',
+          'END:VCALENDAR'
+        ].join('\r\n');
+        const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'kunal_daily_reminders.ics';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('Downloaded .ics — open it to add 6 PM & 8 PM alarms to Android Calendar!');
+      });
+
+      // Scratch Canvas + Notes
+      const canvas = document.getElementById('scratchCanvas');
+      const ctx = canvas.getContext('2d');
+      let drawing = false;
+      let penColor = '#22d3ee';
+      let penWidth = 3;
+      let isEraser = false;
+
+      function resizeCanvas() {
+        const wrapper = document.getElementById('canvasWrapper');
+        const rect = wrapper.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+        const snapshot = canvas.width > 0 ? canvas.toDataURL() : state.scratchImage;
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+        if (snapshot) {
+          const img = new Image();
+          img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          img.src = snapshot;
+        }
+      }
+
+      function getPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top
+        };
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        drawing = true;
+        canvas.setPointerCapture(e.pointerId);
+        const p = getPos(e);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!drawing) return;
+        const p = getPos(e);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (isEraser) {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.lineWidth = 18;
+        } else {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = penColor;
+          ctx.lineWidth = penWidth;
+        }
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      });
+
+      function stopDrawing() {
+        if (!drawing) return;
+        drawing = false;
+        ctx.closePath();
+        state.scratchImage = canvas.toDataURL();
+        saveState();
+      }
+
+      canvas.addEventListener('pointerup', stopDrawing);
+      canvas.addEventListener('pointercancel', stopDrawing);
+
+      document.querySelectorAll('.pen-color').forEach(btn => {
+        btn.addEventListener('click', () => {
+          isEraser = false;
+          penColor = btn.dataset.color;
+          document.querySelectorAll('.pen-color').forEach(b => b.classList.remove('ring-2', 'ring-white'));
+          btn.classList.add('ring-2', 'ring-white');
+          document.getElementById('eraserBtn').classList.remove('bg-cyan-500/20', 'text-cyan-300');
+        });
+      });
+
+      document.getElementById('eraserBtn').addEventListener('click', () => {
+        isEraser = !isEraser;
+        document.getElementById('eraserBtn').classList.toggle('bg-cyan-500/20', isEraser);
+        document.getElementById('eraserBtn').classList.toggle('text-cyan-300', isEraser);
+      });
+
+      document.getElementById('clearCanvasBtn').addEventListener('click', () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        state.scratchImage = '';
+        saveState();
+      });
+
+      const notesEl = document.getElementById('scratchNotes');
+      notesEl.value = state.scratchNotes || '';
+      notesEl.addEventListener('input', () => {
+        state.scratchNotes = notesEl.value;
+        saveState();
+      });
+      document.getElementById('clearNotesBtn').addEventListener('click', () => {
+        notesEl.value = '';
+        state.scratchNotes = '';
+        saveState();
+      });
+
+      // Streak, Top 3, Water & Checkboxes
+      function renderStreakTab() {
+        document.getElementById('streakCount').textContent = state.streak;
+        const doneCount = state.checks.filter(c => c.done).length;
+        document.getElementById('todayScore').textContent = `${doneCount}/6`;
+
+        document.getElementById('waterText').textContent = `${state.waterMl} / 3500 ml`;
+        const pct = Math.min(100, Math.round((state.waterMl / 3500) * 100));
+        document.getElementById('waterBar').style.width = `${pct}%`;
+
+        ['top1', 'top2', 'top3'].forEach((id, i) => {
+          const input = document.getElementById(id);
+          if (document.activeElement !== input) {
+            input.value = state.top3[i] || '';
+          }
+        });
+
+        const listEl = document.getElementById('checkboxList');
+        listEl.innerHTML = '';
+        state.checks.forEach(item => {
+          const row = document.createElement('label');
+          row.className = `flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition ${item.done ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-slate-700/80 hover:border-slate-500'}`;
+
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = item.done;
+          cb.className = 'w-5 h-5 accent-cyan-400 rounded';
+          cb.addEventListener('change', () => {
+            item.done = cb.checked;
+            saveState();
+            renderStreakTab();
+          });
+
+          const span = document.createElement('span');
+          span.className = `text-sm font-medium ${item.done ? 'line-through opacity-70' : ''}`;
+          span.textContent = item.label;
+
+          row.appendChild(cb);
+          row.appendChild(span);
+          listEl.appendChild(row);
+        });
+      }
+
+      ['top1', 'top2', 'top3'].forEach((id, i) => {
+        document.getElementById(id).addEventListener('input', (e) => {
+          state.top3[i] = e.target.value;
+          saveState();
+        });
+      });
+
+      document.getElementById('addWaterBtn').addEventListener('click', () => {
+        state.waterMl = Math.min(5000, state.waterMl + 250);
+        const waterCheck = state.checks.find(c => c.id === 'c2');
+        if (waterCheck && state.waterMl >= 3000) {
+          waterCheck.done = true;
+        }
+        saveState();
+        renderStreakTab();
+      });
+
+      document.getElementById('subWaterBtn').addEventListener('click', () => {
+        state.waterMl = Math.max(0, state.waterMl - 250);
+        saveState();
+        renderStreakTab();
+      });
+
+      document.getElementById('completeDayBtn').addEventListener('click', () => {
+        const doneCount = state.checks.filter(c => c.done).length;
+        if (doneCount >= 4) {
+          state.streak += 1;
+          playChime('alert');
+          showToast(`Day logged (${doneCount}/6)! Streak is now ${state.streak} days.`, 'cyan');
+        } else {
+          state.streak = 0;
+          showToast(`Logged ${doneCount}/6 (need 4+ to keep streak). Fresh start tomorrow!`, 'amber');
+        }
+        state.checks.forEach(c => { c.done = false; });
+        state.waterMl = 0;
+        state.lastActiveDate = getLocalDateKey();
+        saveState();
+        renderStreakTab();
+      });
+
+      // Init
+      document.getElementById('dayModeLabel').textContent = state.dayMode === 'sunday' ? 'Sunday Mock' : 'Weekday';
+      document.getElementById('eyeRestToggle').textContent = state.eyeRestEnabled ? 'ON' : 'OFF';
+      applyTheme();
+      updateLiveClockAndNow();
+      updateTimerUI();
+      renderStreakTab();
+      setInterval(updateLiveClockAndNow, 15000);
+      window.addEventListener('resize', resizeCanvas);
+    })();
+  </script>
+</body>
+</html>

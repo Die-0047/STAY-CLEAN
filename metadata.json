@@ -1,0 +1,6 @@
+{
+  "name": "Aspect Tracker",
+  "description": "Daily study command center with custom motivational wallpapers, background focus timer with custom audio alerts, native reminders, finger scratchpad, and cloud-synced streaks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

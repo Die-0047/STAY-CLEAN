@@ -1,0 +1,239 @@
+{
+  "entities": {
+    "TrackerState": {
+      "title": "TrackerState",
+      "description": "User's Aspect Tracker configuration, daily habits, countdown target, water intake, streak count, and quick recall notes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "dayMode": {
+          "type": "string",
+          "enum": ["weekday", "sunday"],
+          "description": "Currently selected schedule mode."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["dark", "light"],
+          "description": "Selected dark or whiteboard light UI theme."
+        },
+        "countdownTitle": {
+          "type": "string",
+          "description": "Short label for the target countdown date (e.g. 17 Feb)."
+        },
+        "countdownDateIso": {
+          "type": "string",
+          "description": "Target countdown date in YYYY-MM-DD format."
+        },
+        "streakCount": {
+          "type": "integer",
+          "description": "Consecutive days meeting at least 4 of 6 daily habits."
+        },
+        "lastActiveDate": {
+          "type": "string",
+          "description": "Last active local date in YYYY-MM-DD format for midnight rollover."
+        },
+        "waterMl": {
+          "type": "integer",
+          "description": "Daily water intake in milliliters."
+        },
+        "top1": {
+          "type": "string",
+          "description": "Top priority target 1."
+        },
+        "top2": {
+          "type": "string",
+          "description": "Top priority target 2."
+        },
+        "top3": {
+          "type": "string",
+          "description": "Top priority target 3."
+        },
+        "check1Done": {
+          "type": "boolean",
+          "description": "6h Study habit completed."
+        },
+        "check2Done": {
+          "type": "boolean",
+          "description": "3-3.5L Water habit completed."
+        },
+        "check3Done": {
+          "type": "boolean",
+          "description": "Protein in Meals habit completed."
+        },
+        "check4Done": {
+          "type": "boolean",
+          "description": "1h No-Screen Before Workout habit completed."
+        },
+        "check5Done": {
+          "type": "boolean",
+          "description": "Knee Warm-up + Stretch habit completed."
+        },
+        "check6Done": {
+          "type": "boolean",
+          "description": "Sleep Before 11 PM habit completed."
+        },
+        "eyeRestEnabled": {
+          "type": "boolean",
+          "description": "Whether 20-20-20 eye-rest ping is active during focus sessions."
+        },
+        "scratchNotes": {
+          "type": "string",
+          "description": "Auto-saved quick recall notes text."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on each update."
+        }
+      },
+      "required": [
+        "userId",
+        "dayMode",
+        "themeMode",
+        "countdownTitle",
+        "countdownDateIso",
+        "streakCount",
+        "lastActiveDate",
+        "waterMl",
+        "top1",
+        "top2",
+        "top3",
+        "check1Done",
+        "check2Done",
+        "check3Done",
+        "check4Done",
+        "check5Done",
+        "check6Done",
+        "eyeRestEnabled",
+        "scratchNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScheduleBlock": {
+      "title": "ScheduleBlock",
+      "description": "A single timed activity block belonging to either the Weekday or Sunday Mock schedule.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "dayMode": {
+          "type": "string",
+          "enum": ["weekday", "sunday"],
+          "description": "Schedule mode this block belongs to."
+        },
+        "startTime": {
+          "type": "string",
+          "description": "Start time in 24-hour HH:mm format."
+        },
+        "endTime": {
+          "type": "string",
+          "description": "End time in 24-hour HH:mm format."
+        },
+        "title": {
+          "type": "string",
+          "description": "Activity block title."
+        },
+        "blockType": {
+          "type": "string",
+          "enum": ["routine", "study", "break", "games", "noscreen", "workout", "sleep"],
+          "description": "Activity category."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display sort ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "dayMode",
+        "startTime",
+        "endTime",
+        "title",
+        "blockType",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScratchStroke": {
+      "title": "ScratchStroke",
+      "description": "A single vector stroke drawn on the finger scratch canvas.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "colorHex": {
+          "type": "string",
+          "description": "Hex color code for the pen stroke."
+        },
+        "strokeWidth": {
+          "type": "number",
+          "description": "Stroke width in dp."
+        },
+        "eraser": {
+          "type": "boolean",
+          "description": "True if stroke acts as an eraser."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Monotonic drawing order for layering and Undo."
+        },
+        "points": {
+          "type": "array",
+          "description": "Normalized canvas coordinates [{x, y}] in [0.0, 1.0]."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        }
+      },
+      "required": [
+        "userId",
+        "colorHex",
+        "strokeWidth",
+        "eraser",
+        "orderIndex",
+        "points",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/state/{stateId}": {
+      "schema": { "$ref": "#/entities/TrackerState" },
+      "description": "User's core Aspect Tracker state document (stateId = 'tracker')."
+    },
+    "/users/{userId}/schedule/{blockId}": {
+      "schema": { "$ref": "#/entities/ScheduleBlock" },
+      "description": "User's Weekday and Sunday Mock schedule blocks."
+    },
+    "/users/{userId}/scratchStrokes/{strokeId}": {
+      "schema": { "$ref": "#/entities/ScratchStroke" },
+      "description": "User's vector strokes drawn on the finger scratch canvas."
+    }
+  }
+}

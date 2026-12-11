@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="stamp_captures"
+        path="stamp_captures/" />
+    <cache-path
+        name="poster_exports"
+        path="poster_exports/" />
+    <files-path
+        name="study_stamps"
+        path="study_stamps/" />
+</paths>
