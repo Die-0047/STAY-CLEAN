@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,7 +75,13 @@ fun StreakTab(
     hasTodayReflection: Boolean = false,
     onSnapStudyStamp: () -> Unit = {},
     onOpenStampBook: () -> Unit = {},
-    onOpenReflection: (() -> Unit)? = null
+    onOpenReflection: (() -> Unit)? = null,
+    syllabusReadinessPct: Int = 0,
+    dueMistakesCount: Int = 0,
+    onOpenSyllabusTracker: () -> Unit = {},
+    onOpenMistakeNotebook: () -> Unit = {},
+    onOpenVoiceViva: () -> Unit = {},
+    onOpenWeeklyWrap: () -> Unit = {}
 ) {
     val extras = LocalAspectColors.current
     val doneCount = tracker.completedHabitCount()
@@ -171,6 +181,121 @@ fun StreakTab(
             onOpenReflection = onOpenReflection,
             testTagPrefix = "history_stamp"
         )
+
+        // CBSE Class 10 Study & AI Hub (Syllabus + Mistake Notebook + Voice Viva)
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cbse_prep_hub_card")
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "CBSE CLASS 10 PREP HUB",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = extras.cyanAccent,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onOpenSyllabusTracker,
+                        shape = RoundedCornerShape(14.dp),
+                        color = extras.emeraldAccent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, extras.emeraldAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_syllabus_tracker_btn")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.MenuBook, contentDescription = null, tint = extras.emeraldAccent, modifier = Modifier.size(20.dp))
+                            Text("Syllabus", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "$syllabusReadinessPct% ready",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extras.emeraldAccent
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenMistakeNotebook,
+                        shape = RoundedCornerShape(14.dp),
+                        color = extras.roseAccent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, extras.roseAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_mistake_notebook_btn")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.BugReport, contentDescription = null, tint = extras.roseAccent, modifier = Modifier.size(20.dp))
+                            Text("Mistakes", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (dueMistakesCount > 0) "$dueMistakesCount due" else "AI Snap",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extras.roseAccent
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenVoiceViva,
+                        shape = RoundedCornerShape(14.dp),
+                        color = extras.amberAccent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, extras.amberAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_voice_viva_btn")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = extras.amberAccent, modifier = Modifier.size(20.dp))
+                            Text("Voice Viva", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "CBSE 3M",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extras.amberAccent
+                            )
+                        }
+                    }
+                }
+
+                // Sunday Night Weekly Wrap Story Trigger
+                val isSunday = remember {
+                    java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SUNDAY
+                }
+                Button(
+                    onClick = onOpenWeeklyWrap,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isSunday) extras.roseAccent else extras.cyanAccent,
+                        contentColor = Slate950
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_weekly_wrap_story_btn")
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isSunday) "Sunday Night Weekly Wrap Ready! (4-Card Story)" else "Watch Weekly Wrap (4-Card Story)",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
 
         // Weekly Discipline Report & 1-Tap Gemini Plan
         WeeklyDisciplineReportCard(

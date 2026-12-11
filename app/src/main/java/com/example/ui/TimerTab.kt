@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
@@ -108,7 +110,9 @@ fun TimerTab(
     hasTodayReflection: Boolean = false,
     onSnapStudyStamp: () -> Unit = {},
     onOpenStampBook: () -> Unit = {},
-    onOpenReflection: (() -> Unit)? = null
+    onOpenReflection: (() -> Unit)? = null,
+    onTriggerPanicLock: () -> Unit = {},
+    onOpenBoardSimulator: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val extras = LocalAspectColors.current
@@ -139,6 +143,59 @@ fun TimerTab(
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // 1-Tap Panic Lock Rescue + 3-Hr CBSE Board Paper Simulator Strip
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onTriggerPanicLock,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = extras.roseAccent,
+                    contentColor = Slate950
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("timer_panic_lock_button")
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Panic Lock 30m",
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            OutlinedButton(
+                onClick = onOpenBoardSimulator,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.2.dp, extras.amberAccent.copy(alpha = 0.7f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("timer_board_simulator_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AssignmentTurnedIn,
+                    contentDescription = null,
+                    tint = extras.amberAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "3-Hr Board Exam",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = extras.amberAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         // Main Focus Timer Card
         GlassCard(
             modifier = Modifier.fillMaxWidth(),

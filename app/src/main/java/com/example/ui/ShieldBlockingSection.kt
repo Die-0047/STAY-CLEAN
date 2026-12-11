@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material3.AlertDialog
@@ -56,6 +57,7 @@ import com.example.data.isValidHHmm
 import com.example.shield.AppUsageSummary
 import com.example.shield.CustomBlockingSchedule
 import com.example.shield.InstalledAppInfo
+import com.example.shield.LectureGuardState
 import com.example.shield.ShieldConfig
 import com.example.shield.isScheduleActiveNow
 import com.example.ui.theme.LocalAspectColors
@@ -68,6 +70,9 @@ fun ShieldBlockingSection(
     config: ShieldConfig,
     installedApps: List<InstalledAppInfo>,
     usageSummaries: List<AppUsageSummary>,
+    lectureGuardState: LectureGuardState = LectureGuardState(),
+    onStartYouTubeLectureGuard: (topic: String) -> Unit = {},
+    onStopYouTubeLectureGuard: () -> Unit = {},
     onSetShortsBlocking: (Boolean?, Boolean?, Boolean?, Boolean?) -> Unit,
     onSetAppDailyLimit: (String, Int?) -> Unit,
     onAddBlockedWebsite: (String) -> Unit,
@@ -83,6 +88,7 @@ fun ShieldBlockingSection(
     var showAddScheduleDialog by remember { mutableStateOf(false) }
     var websiteInput by remember { mutableStateOf("") }
     var keywordInput by remember { mutableStateOf("") }
+    var lectureTopicInput by remember { mutableStateOf(lectureGuardState.chapterTopic.ifBlank { "" }) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -138,6 +144,99 @@ fun ShieldBlockingSection(
                     onCheckedChange = { onSetShortsBlocking(null, null, null, it) },
                     testTag = "block_snap_spotlight_switch"
                 )
+            }
+        }
+
+        // 1.5. YouTube "Lecture Guard" 10-Min Check-In Mode
+        GlassCard(
+            activeGlow = lectureGuardState.active,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("youtube_lecture_guard_card")
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.OndemandVideo,
+                        contentDescription = null,
+                        tint = if (lectureGuardState.active) extras.emeraldAccent else extras.cyanAccent
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "YouTube \"Lecture Guard\"",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Allow YouTube for 1 chapter while popping a 10m check-in (\"Still on lecture, or did Shorts grab you?\")",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extras.mutedText
+                        )
+                    }
+                }
+
+                if (lectureGuardState.active) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = extras.emeraldAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, extras.emeraldAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "GUARDING: ${lectureGuardState.chapterTopic}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = extras.emeraldAccent,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Next check-in in ~${lectureGuardState.minutesUntilCheckIn()}m \u2022 Shorts remain blocked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extras.mutedText
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onStopYouTubeLectureGuard,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("stop_lecture_guard_btn")
+                    ) {
+                        Text("End YouTube Lecture Mode")
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = lectureTopicInput,
+                        onValueChange = { lectureTopicInput = it.take(70) },
+                        label = { Text("Chapter or Lecture Topic (e.g. Electricity Ch.11)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lecture_guard_topic_input")
+                    )
+                    Button(
+                        onClick = {
+                            onStartYouTubeLectureGuard(
+                                lectureTopicInput.ifBlank { "CBSE Class 10 Lecture" }
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = extras.cyanAccent,
+                            contentColor = Slate950
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("start_lecture_guard_btn")
+                    ) {
+                        Text("Start Lecture Guard (10m Check-Ins)")
+                    }
+                }
             }
         }
 

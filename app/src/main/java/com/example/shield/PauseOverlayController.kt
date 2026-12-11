@@ -87,6 +87,8 @@ class PauseOverlayController(
         activeProfile: FocusModeProfile? = null,
         isStudyContext: Boolean = false,
         isBedtimeContext: Boolean = false,
+        lectureGuardTopic: String? = null,
+        onLectureContinue10m: (() -> Unit)? = null,
         onCloseApp: () -> Unit,
         onGrantAccess: (intention: String, durationMinutes: Int) -> Unit,
         onChallengeSolved: () -> Unit = {},
@@ -357,20 +359,32 @@ class PauseOverlayController(
         } else {
             "Enable Usage Access to track daily time"
         }
-        tvStep2Usage.text = usageLabel
-
-        val baseContinueLabel = if (mustSolveChallenge) {
-            "Continue (Solve 1 CBSE 10th Question)"
+        val isLectureCheckIn = !lectureGuardTopic.isNullOrBlank()
+        if (isLectureCheckIn) {
+            tvStep2Icon.text = "\uD83C\uDF93"
+            tvStep2AppName.text = "YOUTUBE LECTURE GUARD \u2022 10M CHECK-IN"
+            tvStep2Heading.text = "Still studying \"$lectureGuardTopic\", or did Shorts grab you?"
+            tvStep2Usage.text = "Quick focus check \u2022 Keep Shorts off & stay on your lecture"
+            btnCloseApp.text = "Shorts grabbed me \u2014 Close YouTube"
+            btnContinueApp.text = "Still on my lecture (+10 min)"
         } else {
-            "Continue in app"
-        }
-        btnContinueApp.text = if (config.holdToContinueEnabled) {
-            "Hold 3s \u2022 $baseContinueLabel"
-        } else {
-            baseContinueLabel
+            tvStep2Usage.text = usageLabel
+
+            val baseContinueLabel = if (mustSolveChallenge) {
+                "Continue (Solve 1 CBSE 10th Question)"
+            } else {
+                "Continue in app"
+            }
+            btnContinueApp.text = if (config.holdToContinueEnabled) {
+                "Hold 3s \u2022 $baseContinueLabel"
+            } else {
+                baseContinueLabel
+            }
         }
 
-        btnCloseApp.setOnClickListener { handleCloseWithOptionalDetour() }
+        btnCloseApp.setOnClickListener {
+            if (isLectureCheckIn) handleDirectClose() else handleCloseWithOptionalDetour()
+        }
         btnChallengeClose.setOnClickListener { handleCloseWithOptionalDetour() }
         btnStep3Close.setOnClickListener { handleCloseWithOptionalDetour() }
         btnStep4Close.setOnClickListener { handleCloseWithOptionalDetour() }
@@ -450,7 +464,14 @@ class PauseOverlayController(
             }
         }
 
-        if (config.holdToContinueEnabled) {
+        if (isLectureCheckIn) {
+            pbHoldContinue.visibility = View.GONE
+            btnContinueApp.setOnTouchListener(null)
+            btnContinueApp.setOnClickListener {
+                dismiss()
+                onLectureContinue10m?.invoke()
+            }
+        } else if (config.holdToContinueEnabled) {
             pbHoldContinue.visibility = View.VISIBLE
             pbHoldContinue.progress = 0
             btnContinueApp.setOnClickListener(null)
@@ -567,6 +588,17 @@ class PauseOverlayController(
 
         overlayView = view
         isShowing = true
+
+        if (isLectureCheckIn) {
+            hideAllSteps()
+            step2Container.visibility = View.VISIBLE
+            view.post {
+                if (isShowing && overlayView != null) {
+                    rootView.requestFocus()
+                }
+            }
+            return true
+        }
 
         // Launch Step 1 according to the resolved PauseType
         val totalSeconds = presentation.pauseDurationSec.coerceIn(5, 30)

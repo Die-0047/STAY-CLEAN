@@ -135,7 +135,10 @@ fun ShieldTab(
     onSetBedtimeLock: (Boolean) -> Unit,
     onSetBedtimeWindow: (String, String) -> Unit,
     onSetDopamineDetour: (Boolean) -> Unit,
-    onDetourNavigate: (String) -> Unit = {}
+    onDetourNavigate: (String) -> Unit = {},
+    lectureGuardState: com.example.shield.LectureGuardState = com.example.shield.LectureGuardState(),
+    onStartYouTubeLectureGuard: (String) -> Unit = {},
+    onStopYouTubeLectureGuard: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -521,6 +524,9 @@ fun ShieldTab(
                     config = config,
                     installedApps = installedApps,
                     usageSummaries = usageSummaries,
+                    lectureGuardState = lectureGuardState,
+                    onStartYouTubeLectureGuard = onStartYouTubeLectureGuard,
+                    onStopYouTubeLectureGuard = onStopYouTubeLectureGuard,
                     onSetShortsBlocking = onSetShortsBlocking,
                     onSetAppDailyLimit = onSetAppDailyLimit,
                     onAddBlockedWebsite = onAddBlockedWebsite,

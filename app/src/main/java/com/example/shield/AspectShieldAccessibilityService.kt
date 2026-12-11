@@ -17,6 +17,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.data.CbseStudyPrepRepository
 import com.example.data.DevicePreferences
 import com.example.data.DevicePreferencesRepository
 import com.example.data.daysUntilIsoDate
@@ -38,6 +39,7 @@ class AspectShieldAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var shieldRepo: ShieldPreferencesRepository
     private lateinit var devicePrefsRepo: DevicePreferencesRepository
+    private lateinit var cbsePrepRepo: CbseStudyPrepRepository
     private lateinit var pauseOverlayController: PauseOverlayController
     private lateinit var realityPillController: FloatingRealityPillController
 
@@ -94,6 +96,7 @@ class AspectShieldAccessibilityService : AccessibilityService() {
         ShieldRuntimeBridge.ensureInitialized(applicationContext)
         shieldRepo = ShieldPreferencesRepository(applicationContext)
         devicePrefsRepo = DevicePreferencesRepository(applicationContext)
+        cbsePrepRepo = CbseStudyPrepRepository(applicationContext)
         pauseOverlayController = PauseOverlayController(
             hostContext = this,
             useAccessibilityOverlay = true
@@ -363,6 +366,19 @@ class AspectShieldAccessibilityService : AccessibilityService() {
         val activeProfile = config.resolveActiveFocusProfile()
         val effectiveGuarded = effectiveGuardedPackages(config)
 
+        // YouTube "Lecture Guard" Mode: allow studying a specific chapter on YouTube with 10-min check-ins
+        if (pkg == PKG_YOUTUBE) {
+            val lectureGuard = ShieldRuntimeBridge.getActiveLectureGuard(applicationContext)
+            if (lectureGuard != null) {
+                if (lectureGuard.isCheckInDue()) {
+                    triggerYouTubeLectureCheckIn(lectureGuard.chapterTopic, config)
+                } else if (::realityPillController.isInitialized) {
+                    realityPillController.dismiss()
+                }
+                return
+            }
+        }
+
         // Allow whitelisted study apps inside the active Focus Profile
         if (activeProfile != null && pkg in activeProfile.allowedStudyPackages) {
             if (::realityPillController.isInitialized) realityPillController.dismiss()
@@ -518,6 +534,14 @@ class AspectShieldAccessibilityService : AccessibilityService() {
             val todayUsedMin = withContext(Dispatchers.IO) {
                 UsageStatsHelper.queryTodayPackageForegroundMinutes(applicationContext, pkg)
             }
+            val dueMistakeCards = withContext(Dispatchers.IO) {
+                if (::cbsePrepRepo.isInitialized) {
+                    cbsePrepRepo.getDueMistakeFlashcardsSnapshot()
+                } else {
+                    emptyList()
+                }
+            }
+            val combinedFlashcards = dueMistakeCards + currentDevicePrefs.savedFlashcards
             val bgBitmap = OverlayBackgroundStore.getCachedBitmapIfFresh(
                 applicationContext,
                 config.overlayBackgroundMode
@@ -540,7 +564,7 @@ class AspectShieldAccessibilityService : AccessibilityService() {
                     isPreview = false,
                     goalBadgeText = buildLiveGoalBadgeText(),
                     dailyOpenCount = openCount,
-                    savedFlashcards = currentDevicePrefs.savedFlashcards,
+                    savedFlashcards = combinedFlashcards,
                     activeProfile = activeProfile,
                     isStudyContext = isStudy,
                     isBedtimeContext = isBedtime,
@@ -595,6 +619,35 @@ class AspectShieldAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun triggerYouTubeLectureCheckIn(topic: String, config: ShieldConfig) {
+        if (::pauseOverlayController.isInitialized && pauseOverlayController.isShowing) return
+        if (::realityPillController.isInitialized) realityPillController.dismiss()
+        ShieldRuntimeBridge.markInterventionLaunched(PKG_YOUTUBE)
+        mainHandler.post {
+            if (pauseOverlayController.isShowing) return@post
+            pauseOverlayController.show(
+                targetPackage = PKG_YOUTUBE,
+                targetAppName = "YouTube",
+                todayUsedMinutes = 0,
+                config = config,
+                preloadedBackground = preloadedOverlayBitmap,
+                isPreview = false,
+                goalBadgeText = buildLiveGoalBadgeText(),
+                lectureGuardTopic = topic,
+                onLectureContinue10m = {
+                    ShieldRuntimeBridge.extendYouTubeLectureGuard(applicationContext, extraMinutes = 10)
+                },
+                onCloseApp = {
+                    ShieldRuntimeBridge.markHomeExitCooldown(1_200L)
+                    ShieldRuntimeBridge.stopYouTubeLectureGuard(applicationContext)
+                    serviceScope.launch { shieldRepo.recordDistractionBlocked() }
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                },
+                onGrantAccess = { _, _ -> }
+            )
+        }
+    }
+
     private fun runPeriodicChecks() {
         val config = currentConfig
         val fgPkg = resolveVerifiedForegroundPackage(fallbackPkg = activeForegroundPackage)
@@ -606,6 +659,17 @@ class AspectShieldAccessibilityService : AccessibilityService() {
             updateRealityPillForForeground(fgPkg, config)
         } else if (::realityPillController.isInitialized) {
             realityPillController.dismiss()
+        }
+
+        // 0. YouTube Lecture Guard 10-minute check-in poll while watching YouTube
+        if (fgPkg == PKG_YOUTUBE && !pauseOverlayController.isShowing) {
+            val lectureGuard = ShieldRuntimeBridge.getActiveLectureGuard(applicationContext)
+            if (lectureGuard != null && lectureGuard.isCheckInDue() &&
+                !ShieldRuntimeBridge.isInInterventionCooldown(PKG_YOUTUBE, 5_000L)
+            ) {
+                triggerYouTubeLectureCheckIn(lectureGuard.chapterTopic, config)
+                return
+            }
         }
 
         // 1. Synced periodic fallback check for expired temporary unlock windows

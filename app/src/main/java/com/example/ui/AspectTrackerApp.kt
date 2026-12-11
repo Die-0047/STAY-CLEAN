@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
@@ -176,6 +177,8 @@ private fun AuthenticatedAspectTracker(
     val coachState by coachViewModel.uiState.collectAsStateWithLifecycle()
     val flashcardState by coachViewModel.flashcardState.collectAsStateWithLifecycle()
     val rescheduleState by coachViewModel.rescheduleState.collectAsStateWithLifecycle()
+    val mistakeScanState by coachViewModel.mistakeScanState.collectAsStateWithLifecycle()
+    val vivaState by coachViewModel.vivaState.collectAsStateWithLifecycle()
 
     val shieldViewModel: ShieldViewModel = viewModel(
         key = "shield_local",
@@ -191,6 +194,7 @@ private fun AuthenticatedAspectTracker(
     val shieldConfig by shieldViewModel.config.collectAsStateWithLifecycle()
     val shieldPermissions by shieldViewModel.permissions.collectAsStateWithLifecycle()
     val shieldSyncState by shieldViewModel.syncState.collectAsStateWithLifecycle()
+    val lectureGuardState by shieldViewModel.lectureGuardState.collectAsStateWithLifecycle()
     val installedApps by shieldViewModel.installedApps.collectAsStateWithLifecycle()
     val usageSummaries by shieldViewModel.usageSummaries.collectAsStateWithLifecycle()
 
@@ -199,6 +203,8 @@ private fun AuthenticatedAspectTracker(
     val studyStamps by viewModel.studyStamps.collectAsStateWithLifecycle()
     val pinnedStampStickerIds by viewModel.pinnedStampStickerIds.collectAsStateWithLifecycle()
     val dailyReflections by viewModel.dailyReflections.collectAsStateWithLifecycle()
+    val syllabusChapters by viewModel.syllabusChapters.collectAsStateWithLifecycle()
+    val mistakeCards by viewModel.mistakeCards.collectAsStateWithLifecycle()
     val clockTick by viewModel.clockTick.collectAsStateWithLifecycle()
     val timerState by FocusTimerController.state.collectAsStateWithLifecycle()
 
@@ -211,8 +217,15 @@ private fun AuthenticatedAspectTracker(
     var showStampBook by remember { mutableStateOf(false) }
     var showSnapStampDialog by remember { mutableStateOf(false) }
     var showEveningReflectionDialog by remember { mutableStateOf(false) }
+    var showSyllabusSheet by remember { mutableStateOf(false) }
+    var showMistakeNotebookSheet by remember { mutableStateOf(false) }
+    var showVoiceVivaSheet by remember { mutableStateOf(false) }
+    var showBoardExamSimulator by remember { mutableStateOf(false) }
+    var showWeeklyWrapStory by remember { mutableStateOf(false) }
     var pendingStampMinutes by remember { mutableStateOf<Int?>(null) }
     var pendingStampSessionLabel by remember { mutableStateOf<String?>(null) }
+    var pendingStampSubject by remember { mutableStateOf<String?>(null) }
+    var pendingStampChapter by remember { mutableStateOf<String?>(null) }
     var showAccountMenu by remember { mutableStateOf(false) }
     var activeToast by remember { mutableStateOf<UiToast?>(null) }
 
@@ -220,6 +233,15 @@ private fun AuthenticatedAspectTracker(
         when (target) {
             "SCHEDULE" -> selectedTab = AppTab.SCHEDULE
             "STREAK" -> selectedTab = AppTab.STREAK
+            com.example.widget.AspectScheduleWidgetProvider.NAV_START_FOCUS_NOW -> {
+                selectedTab = AppTab.TIMER
+                if (!FocusTimerController.state.value.running) {
+                    FocusTimerService.startOrResume(context, eyeRestEnabled = true)
+                }
+            }
+            com.example.widget.AspectScheduleWidgetProvider.NAV_OPEN_STAMP_BOOK -> {
+                showStampBook = true
+            }
             PauseOverlayController.DETOUR_TIMER -> selectedTab = AppTab.TIMER
             PauseOverlayController.DETOUR_SCRATCH -> selectedTab = AppTab.SCRATCH
             PauseOverlayController.DETOUR_BOOKMARKS -> {
@@ -444,7 +466,14 @@ private fun AuthenticatedAspectTracker(
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                LiveNowBanner(banner = nowBanner)
+                                LiveNowBanner(
+                                    banner = nowBanner,
+                                    onPanicLock = {
+                                        requestNotificationPermissionIfNeeded()
+                                        shieldViewModel.triggerPanicLock30m()
+                                        selectedTab = AppTab.TIMER
+                                    }
+                                )
 
                                 val todayIsoKey = remember(clockTick) { com.example.data.todayIsoDate() }
                                 val hasTodayReflection = dailyReflections.containsKey(todayIsoKey)
@@ -572,10 +601,17 @@ private fun AuthenticatedAspectTracker(
                                             onSnapStudyStamp = {
                                                 pendingStampMinutes = null
                                                 pendingStampSessionLabel = null
+                                                pendingStampSubject = null
+                                                pendingStampChapter = null
                                                 showSnapStampDialog = true
                                             },
                                             onOpenStampBook = { showStampBook = true },
-                                            onOpenReflection = { showEveningReflectionDialog = true }
+                                            onOpenReflection = { showEveningReflectionDialog = true },
+                                            onTriggerPanicLock = {
+                                                requestNotificationPermissionIfNeeded()
+                                                shieldViewModel.triggerPanicLock30m()
+                                            },
+                                            onOpenBoardSimulator = { showBoardExamSimulator = true }
                                         )
                                     }
 
@@ -677,7 +713,12 @@ private fun AuthenticatedAspectTracker(
                                             onSetBedtimeLock = { shieldViewModel.setBedtimeLockEnabled(it) },
                                             onSetBedtimeWindow = { s, e -> shieldViewModel.setBedtimeWindow(s, e) },
                                             onSetDopamineDetour = { shieldViewModel.setDopamineDetourEnabled(it) },
-                                            onDetourNavigate = { dest -> handleDetourTarget(dest) }
+                                            onDetourNavigate = { dest -> handleDetourTarget(dest) },
+                                            lectureGuardState = lectureGuardState,
+                                            onStartYouTubeLectureGuard = { topic ->
+                                                shieldViewModel.startYouTubeLectureGuard(topic, checkInMinutes = 10)
+                                            },
+                                            onStopYouTubeLectureGuard = { shieldViewModel.stopYouTubeLectureGuard() }
                                         )
                                     }
 
@@ -739,10 +780,21 @@ private fun AuthenticatedAspectTracker(
                                             onSnapStudyStamp = {
                                                 pendingStampMinutes = null
                                                 pendingStampSessionLabel = null
+                                                pendingStampSubject = null
+                                                pendingStampChapter = null
                                                 showSnapStampDialog = true
                                             },
                                             onOpenStampBook = { showStampBook = true },
-                                            onOpenReflection = { showEveningReflectionDialog = true }
+                                            onOpenReflection = { showEveningReflectionDialog = true },
+                                            syllabusReadinessPct = run {
+                                                val total = (syllabusChapters.size * 2).coerceAtLeast(1)
+                                                ((syllabusChapters.sumOf { it.mastery.level } * 100) / total).coerceIn(0, 100)
+                                            },
+                                            dueMistakesCount = mistakeCards.count { it.isDueForReview() },
+                                            onOpenSyllabusTracker = { showSyllabusSheet = true },
+                                            onOpenMistakeNotebook = { showMistakeNotebookSheet = true },
+                                            onOpenVoiceViva = { showVoiceVivaSheet = true },
+                                            onOpenWeeklyWrap = { showWeeklyWrapStory = true }
                                         )
                                     }
                                 }
@@ -839,9 +891,12 @@ private fun AuthenticatedAspectTracker(
                                 showStampBook = false
                                 pendingStampMinutes = null
                                 pendingStampSessionLabel = null
+                                pendingStampSubject = null
+                                pendingStampChapter = null
                                 showSnapStampDialog = true
                             },
                             onDeleteStamp = { stampId -> viewModel.deleteStudyStamp(stampId) },
+                            onOpenWeeklyWrap = { showWeeklyWrapStory = true },
                             onDismiss = { showStampBook = false }
                         )
                     }
@@ -865,6 +920,8 @@ private fun AuthenticatedAspectTracker(
                         SnapStudyStampDialog(
                             initialDurationMinutes = pendingStampMinutes,
                             completedSessionLabel = pendingStampSessionLabel,
+                            initialSubject = pendingStampSubject,
+                            initialChapterTag = pendingStampChapter,
                             onSaveStamp = { photoUri, durationMinutes, subject, chapterTag, note, filterId, inkColorId ->
                                 viewModel.saveStudyStamp(
                                     sourceUri = photoUri,
@@ -880,7 +937,79 @@ private fun AuthenticatedAspectTracker(
                                 showSnapStampDialog = false
                                 pendingStampMinutes = null
                                 pendingStampSessionLabel = null
+                                pendingStampSubject = null
+                                pendingStampChapter = null
                             }
+                        )
+                    }
+
+                    if (showSyllabusSheet) {
+                        SyllabusTrackerSheet(
+                            chapters = syllabusChapters,
+                            onCycleMastery = { chapterId, nextMastery ->
+                                viewModel.setChapterMastery(chapterId, nextMastery)
+                            },
+                            onDismiss = { showSyllabusSheet = false }
+                        )
+                    }
+
+                    if (showMistakeNotebookSheet) {
+                        MistakeNotebookSheet(
+                            cards = mistakeCards,
+                            scanState = mistakeScanState,
+                            onAnalyzePhoto = { uri, subjectHint, note ->
+                                coachViewModel.analyzeWrongAnswerPhoto(context, uri, subjectHint, note)
+                            },
+                            onClearScan = { coachViewModel.clearMistakeScan() },
+                            onSaveMistake = { analysis -> viewModel.saveMistakeCard(analysis) },
+                            onReviewCard = { id, ok -> viewModel.reviewMistakeCard(id, ok) },
+                            onDeleteCard = { id -> viewModel.deleteMistakeCard(id) },
+                            onDismiss = { showMistakeNotebookSheet = false }
+                        )
+                    }
+
+                    if (showVoiceVivaSheet) {
+                        VoiceVivaSheet(
+                            vivaState = vivaState,
+                            onEvaluateViva = { subject, question, spoken ->
+                                coachViewModel.evaluateVoiceViva(subject, question, spoken)
+                            },
+                            onClearViva = { coachViewModel.clearViva() },
+                            onDismiss = { showVoiceVivaSheet = false }
+                        )
+                    }
+
+                    if (showBoardExamSimulator) {
+                        BoardExamSimulatorDialog(
+                            devicePrefs = devicePrefs,
+                            onStartStrictExamLock = { subject, mins ->
+                                requestNotificationPermissionIfNeeded()
+                                shieldViewModel.startBoardExamStrictLock(subject, mins)
+                            },
+                            onStopStrictExamLock = { shieldViewModel.stopBoardExamStrictLock() },
+                            onCompleteAndPromptMockStamp = { subject, mins ->
+                                showBoardExamSimulator = false
+                                pendingStampMinutes = mins.coerceIn(30, 240)
+                                pendingStampSessionLabel = "CBSE $subject Board Paper Complete!"
+                                pendingStampSubject = "Mock Test"
+                                pendingStampChapter = "$subject 3-Hr Board Paper"
+                                showSnapStampDialog = true
+                            },
+                            onDismiss = { showBoardExamSimulator = false }
+                        )
+                    }
+
+                    if (showWeeklyWrapStory) {
+                        WeeklyWrapStoryDialog(
+                            stamps = studyStamps,
+                            reflections = dailyReflections,
+                            shieldConfig = shieldConfig,
+                            tracker = tracker,
+                            onAskAiNextWeekGoal = { prompt ->
+                                coachViewModel.askCoach(prompt)
+                                showCoachSheet = true
+                            },
+                            onDismiss = { showWeeklyWrapStory = false }
                         )
                     }
 
@@ -1124,7 +1253,10 @@ private fun AspectTopHeader(
 }
 
 @Composable
-private fun LiveNowBanner(banner: NowBannerSnapshot) {
+private fun LiveNowBanner(
+    banner: NowBannerSnapshot,
+    onPanicLock: () -> Unit = {}
+) {
     val extras = LocalAspectColors.current
 
     GlassCard(
@@ -1197,7 +1329,10 @@ private fun LiveNowBanner(banner: NowBannerSnapshot) {
                 )
             }
 
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Text(
                     text = banner.remainingLabel,
                     style = MaterialTheme.typography.headlineMedium,
@@ -1208,6 +1343,32 @@ private fun LiveNowBanner(banner: NowBannerSnapshot) {
                     style = MaterialTheme.typography.labelSmall,
                     color = extras.mutedText
                 )
+                Surface(
+                    onClick = onPanicLock,
+                    shape = RoundedCornerShape(999.dp),
+                    color = extras.roseAccent.copy(alpha = 0.2f),
+                    border = BorderStroke(1.dp, extras.roseAccent.copy(alpha = 0.6f)),
+                    modifier = Modifier.testTag("banner_panic_lock_pill")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Panic Lock 30m",
+                            tint = extras.roseAccent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "Panic 30m",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.roseAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
     }

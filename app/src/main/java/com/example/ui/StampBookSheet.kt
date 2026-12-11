@@ -26,8 +26,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -91,6 +93,7 @@ fun StampBookSheet(
     onPosterToast: (message: String, accentAmber: Boolean) -> Unit = { _, _ -> },
     onSnapNewStamp: () -> Unit,
     onDeleteStamp: (String) -> Unit,
+    onOpenWeeklyWrap: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val extras = LocalAspectColors.current
@@ -104,6 +107,7 @@ fun StampBookSheet(
     var stampPendingDelete by remember { mutableStateOf<StudyStamp?>(null) }
     var inspectedBadge by remember { mutableStateOf<StampAchievementBadge?>(null) }
     var showPosterDialog by remember { mutableStateOf(false) }
+    var showFlipbookDialog by remember { mutableStateOf(false) }
     var editingReflectionForDate by remember { mutableStateOf<String?>(null) }
 
     val milestoneSummary = remember(stamps, habitStreakDays) {
@@ -234,6 +238,63 @@ fun StampBookSheet(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text("Snap", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            // Flipbook Time-Lapse + Weekly Wrap Story Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showFlipbookDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, extras.amberAccent.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("stamp_book_flipbook_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Movie,
+                        contentDescription = null,
+                        tint = extras.amberAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Play Flipbook (${monthStamps.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = extras.amberAccent
+                    )
+                }
+
+                if (onOpenWeeklyWrap != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenWeeklyWrap()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, extras.roseAccent.copy(alpha = 0.6f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("stamp_book_weekly_wrap_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = extras.roseAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Weekly Wrap",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = extras.roseAccent
+                        )
                     }
                 }
             }
@@ -548,6 +609,14 @@ fun StampBookSheet(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showFlipbookDialog) {
+        DeskFlipbookDialog(
+            monthTitle = monthTitle,
+            stamps = monthStamps,
+            onDismiss = { showFlipbookDialog = false }
         )
     }
 }

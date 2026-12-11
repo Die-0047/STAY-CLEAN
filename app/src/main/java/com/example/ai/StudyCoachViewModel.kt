@@ -91,6 +91,38 @@ sealed interface RescheduleUiState {
     data class Error(val message: String) : RescheduleUiState
 }
 
+data class MistakeAnalysisResult(
+    val subject: String,
+    val topic: String,
+    val questionSummary: String,
+    val mistakeMade: String,
+    val conceptFix: String,
+    val recallQuestion: String,
+    val recallAnswer: String
+)
+
+sealed interface MistakeScanUiState {
+    data object Idle : MistakeScanUiState
+    data object Loading : MistakeScanUiState
+    data class Success(val result: MistakeAnalysisResult) : MistakeScanUiState
+    data class Error(val message: String) : MistakeScanUiState
+}
+
+data class VivaEvaluationResult(
+    val scoreOutOf3: Int,
+    val matchedKeywords: List<String>,
+    val missingOneMarkPoints: List<String>,
+    val modelAnswer: String,
+    val coachTip: String
+)
+
+sealed interface VivaUiState {
+    data object Idle : VivaUiState
+    data object Loading : VivaUiState
+    data class Success(val result: VivaEvaluationResult) : VivaUiState
+    data class Error(val message: String) : VivaUiState
+}
+
 class StudyCoachViewModel : ViewModel() {
 
     private val flashcardSchema: Schema = Schema.obj(
@@ -204,12 +236,98 @@ class StudyCoachViewModel : ViewModel() {
         createFlashcardModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
+    private val mistakeSchema: Schema = Schema.obj(
+        mapOf(
+            "subject" to Schema.enumeration(
+                listOf("Maths", "Science", "SST", "English", "Hindi"),
+                "CBSE Class 10 subject"
+            ),
+            "topic" to Schema.string("Chapter or concept name, e.g. Electricity - Ohm's Law"),
+            "questionSummary" to Schema.string("Short summary of the mock-test question shown"),
+            "mistakeMade" to Schema.string("What error or misconception happened (or common pitfall in this question)"),
+            "conceptFix" to Schema.string("Exact step-by-step fix or formula to get full CBSE board marks"),
+            "recallQuestion" to Schema.string("Short crisp 1-sentence quiz question for 3-day and 7-day spaced repetition"),
+            "recallAnswer" to Schema.string("Concise 1-2 line answer/formula for Quick Recall")
+        )
+    )
+
+    private fun createMistakeModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = mistakeSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = content {
+                text(
+                    "You are a CBSE Class 10 (2026-2027 rationalized syllabus) exam error analyst. " +
+                        "Inspect photos of mock-test questions or wrong student solutions, diagnose the exact mistake, " +
+                        "give the crisp NCERT-accurate fix, and craft a sharp Quick Recall quiz Q&A. Output valid JSON only."
+                )
+            }
+        )
+
+    private val vivaSchema: Schema = Schema.obj(
+        mapOf(
+            "scoreOutOf3" to Schema.integer("Integer CBSE marking-scheme score from 0 to 3"),
+            "matchedKeywords" to Schema.array(
+                Schema.string("Key NCERT/CBSE marking-scheme keyword or point the student got right")
+            ),
+            "missingOneMarkPoints" to Schema.array(
+                Schema.string("Specific 1-mark point, keyword, unit, or condition missing from the student's spoken answer")
+            ),
+            "modelAnswer" to Schema.string("Crisp 3-point CBSE marking-scheme model answer"),
+            "coachTip" to Schema.string("One motivating 1-sentence viva delivery tip")
+        )
+    )
+
+    private fun createVivaModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = vivaSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = content {
+                text(
+                    "You are a strict yet encouraging CBSE Class 10 Board Viva Examiner (2026-2027 rationalized syllabus). " +
+                        "Grade spoken answers against official NCERT & CBSE marking-scheme keywords out of 3 marks. " +
+                        "Flag every missing 1-mark keyword, SI unit, condition (like 'at constant temperature' for Ohm's Law), or example. " +
+                        "Output valid JSON matching the schema only."
+                )
+            }
+        )
+
     private val primaryRescheduleModel by lazy {
         createRescheduleModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
     }
 
     private val fallbackRescheduleModel by lazy {
         createRescheduleModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    private val primaryMistakeModel by lazy {
+        createMistakeModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackMistakeModel by lazy {
+        createMistakeModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    private val primaryVivaModel by lazy {
+        createVivaModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackVivaModel by lazy {
+        createVivaModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
     private val _uiState = MutableStateFlow<CoachUiState>(CoachUiState.Idle)
@@ -220,6 +338,12 @@ class StudyCoachViewModel : ViewModel() {
 
     private val _rescheduleState = MutableStateFlow<RescheduleUiState>(RescheduleUiState.Idle)
     val rescheduleState: StateFlow<RescheduleUiState> = _rescheduleState.asStateFlow()
+
+    private val _mistakeScanState = MutableStateFlow<MistakeScanUiState>(MistakeScanUiState.Idle)
+    val mistakeScanState: StateFlow<MistakeScanUiState> = _mistakeScanState.asStateFlow()
+
+    private val _vivaState = MutableStateFlow<VivaUiState>(VivaUiState.Idle)
+    val vivaState: StateFlow<VivaUiState> = _vivaState.asStateFlow()
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
@@ -415,6 +539,139 @@ class StudyCoachViewModel : ViewModel() {
         }
     }
 
+    fun analyzeWrongAnswerPhoto(
+        context: Context,
+        imageUri: Uri,
+        subjectHint: String,
+        studentNote: String = ""
+    ) {
+        val appCtx = context.applicationContext
+        viewModelScope.launch {
+            _mistakeScanState.value = MistakeScanUiState.Loading
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    decodeAndNormalizeBitmap(appCtx, imageUri, maxDimension = 1024)
+                }
+                if (bitmap == null) {
+                    _mistakeScanState.value = MistakeScanUiState.Error(
+                        "Could not read that question photo. Please try a clearer shot."
+                    )
+                    return@launch
+                }
+
+                val noteLine = studentNote.trim().takeIf { it.isNotEmpty() }
+                    ?.let { "Student note about what went wrong: $it\n" }
+                    ?: ""
+
+                val promptContent = content {
+                    image(bitmap)
+                    text(
+                        "Subject hint: $subjectHint\n$noteLine" +
+                            "Inspect this Class 10 CBSE mock-test question or wrong attempt. " +
+                            "Identify the exact mistake or trap, write the crisp NCERT-accurate fix, and generate a sharp " +
+                            "1-line recallQuestion + recallAnswer so the app can quiz the student 3 and 7 days later."
+                    )
+                }
+
+                val rawJson = runWithFallback(
+                    primary = primaryMistakeModel,
+                    fallback = fallbackMistakeModel,
+                    primaryTimeoutMs = VISION_PRIMARY_TIMEOUT_MS,
+                    fallbackTimeoutMs = VISION_FALLBACK_TIMEOUT_MS
+                ) { model ->
+                    val sb = StringBuilder()
+                    model.generateContentStream(promptContent).collect { chunk ->
+                        chunk.text?.let { sb.append(it) }
+                    }
+                    sb.toString()
+                }
+
+                val parsed = parseMistakeJson(rawJson, subjectHint)
+                if (parsed == null) {
+                    _mistakeScanState.value = MistakeScanUiState.Error(
+                        "Could not diagnose that photo cleanly. Try cropping closer to the question."
+                    )
+                } else {
+                    _mistakeScanState.value = MistakeScanUiState.Success(parsed)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Mistake photo scan timed out", e)
+                _mistakeScanState.value = MistakeScanUiState.Error("Analysis timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Mistake photo scan failed", e)
+                _mistakeScanState.value = MistakeScanUiState.Error(
+                    e.localizedMessage ?: "Unable to analyze wrong answer right now."
+                )
+            }
+        }
+    }
+
+    fun evaluateVoiceViva(
+        subject: String,
+        question: String,
+        spokenAnswer: String
+    ) {
+        val cleanQuestion = question.trim()
+        val cleanAnswer = spokenAnswer.trim()
+        if (cleanQuestion.isEmpty() || cleanAnswer.isEmpty()) return
+
+        viewModelScope.launch {
+            _vivaState.value = VivaUiState.Loading
+            try {
+                val prompt = buildString {
+                    appendLine("Subject: CBSE Class 10 $subject")
+                    appendLine("Viva Question: $cleanQuestion")
+                    appendLine("Student's Spoken Answer Transcript:")
+                    appendLine(cleanAnswer)
+                    appendLine()
+                    appendLine(
+                        "Grade this strictly against CBSE Class 10 marking-scheme keywords out of 3 marks. " +
+                            "List matched keywords, flag every missing 1-mark point (conditions, units, examples, dates), " +
+                            "and provide a crisp 3-bullet model answer."
+                    )
+                }
+
+                val rawJson = runWithFallback(
+                    primary = primaryVivaModel,
+                    fallback = fallbackVivaModel
+                ) { model ->
+                    val sb = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        chunk.text?.let { sb.append(it) }
+                    }
+                    sb.toString()
+                }
+
+                val parsed = parseVivaJson(rawJson)
+                if (parsed == null) {
+                    _vivaState.value = VivaUiState.Error("Couldn't grade that viva response. Try again.")
+                } else {
+                    _vivaState.value = VivaUiState.Success(parsed)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Voice Viva timed out", e)
+                _vivaState.value = VivaUiState.Error("Viva check timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Voice Viva failed", e)
+                _vivaState.value = VivaUiState.Error(
+                    e.localizedMessage ?: "Unable to evaluate viva answer right now."
+                )
+            }
+        }
+    }
+
+    fun clearMistakeScan() {
+        _mistakeScanState.value = MistakeScanUiState.Idle
+    }
+
+    fun clearViva() {
+        _vivaState.value = VivaUiState.Idle
+    }
+
     fun clearReschedule() {
         _rescheduleState.value = RescheduleUiState.Idle
     }
@@ -425,6 +682,62 @@ class StudyCoachViewModel : ViewModel() {
 
     fun clearResponse() {
         _uiState.value = CoachUiState.Idle
+    }
+
+    private fun parseMistakeJson(raw: String, fallbackSubject: String): MistakeAnalysisResult? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            val questionSummary = obj.optString("questionSummary").trim()
+            val conceptFix = obj.optString("conceptFix").trim()
+            if (questionSummary.isEmpty() && conceptFix.isEmpty()) return null
+            MistakeAnalysisResult(
+                subject = obj.optString("subject", fallbackSubject).trim().ifBlank { fallbackSubject },
+                topic = obj.optString("topic", "CBSE Class 10").trim().ifBlank { "CBSE Class 10" },
+                questionSummary = questionSummary.ifBlank { "Mock Test Question" },
+                mistakeMade = obj.optString("mistakeMade", "Watch out for the common exam trap here.").trim(),
+                conceptFix = conceptFix.ifBlank { obj.optString("recallAnswer").trim() },
+                recallQuestion = obj.optString("recallQuestion", questionSummary).trim(),
+                recallAnswer = obj.optString("recallAnswer", conceptFix).trim()
+            )
+        }.getOrNull()
+    }
+
+    private fun parseVivaJson(raw: String): VivaEvaluationResult? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            val score = obj.optInt("scoreOutOf3", 0).coerceIn(0, 3)
+            val matchedArr = obj.optJSONArray("matchedKeywords")
+            val missingArr = obj.optJSONArray("missingOneMarkPoints")
+            val matched = buildList {
+                if (matchedArr != null) {
+                    for (i in 0 until matchedArr.length()) {
+                        val s = matchedArr.optString(i).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+            val missing = buildList {
+                if (missingArr != null) {
+                    for (i in 0 until missingArr.length()) {
+                        val s = missingArr.optString(i).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+            val modelAnswer = obj.optString("modelAnswer").trim()
+            if (modelAnswer.isEmpty() && matched.isEmpty() && missing.isEmpty()) return null
+            VivaEvaluationResult(
+                scoreOutOf3 = score,
+                matchedKeywords = matched,
+                missingOneMarkPoints = missing,
+                modelAnswer = modelAnswer,
+                coachTip = obj.optString("coachTip", "Lead with the definition and key condition first!").trim()
+            )
+        }.getOrNull()
     }
 
     private fun parseRescheduleJson(raw: String): Pair<String, List<RescheduledBlockProposal>>? {

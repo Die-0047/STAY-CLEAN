@@ -5,8 +5,11 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.MistakeAnalysisResult
 import com.example.ai.RescheduledBlockProposal
 import com.example.data.AspectTrackerRepository
+import com.example.data.CbseStudyPrepRepository
+import com.example.data.ChapterMastery
 import com.example.data.CustomDailyReminder
 import com.example.data.CustomThemePreset
 import com.example.data.CustomWallpaperItem
@@ -16,6 +19,7 @@ import com.example.data.DefaultBlockTemplate
 import com.example.data.DevicePreferences
 import com.example.data.DevicePreferencesRepository
 import com.example.data.LocalScheduleWindow
+import com.example.data.MistakeCard
 import com.example.data.SavedFlashcard
 import com.example.data.ScheduleBlockDoc
 import com.example.data.ScratchStrokeDoc
@@ -24,6 +28,7 @@ import com.example.data.StampPhotoFilter
 import com.example.data.StudyStamp
 import com.example.data.StudyStampPhotoStore
 import com.example.data.StudyStampRepository
+import com.example.data.SyllabusChapter
 import com.example.data.TrackerStateDoc
 import com.example.data.daysUntilIsoDate
 import com.example.data.format12h
@@ -119,6 +124,7 @@ class AspectTrackerViewModel(
     private val firedInAppAlerts = mutableSetOf<String>()
 
     private val studyStampRepo = StudyStampRepository(appContext)
+    private val cbsePrepRepo = CbseStudyPrepRepository(appContext)
 
     val preferences: StateFlow<DevicePreferences> = devicePrefs.preferencesFlow
         .stateIn(
@@ -146,6 +152,20 @@ class AspectTrackerViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = emptyMap()
+        )
+
+    val syllabusChapters: StateFlow<List<SyllabusChapter>> = cbsePrepRepo.chaptersFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    val mistakeCards: StateFlow<List<MistakeCard>> = cbsePrepRepo.mistakeCardsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
         )
 
     val cloudState: StateFlow<CloudUiState<CloudTrackerBundle>> = combine(
@@ -963,7 +983,10 @@ class AspectTrackerViewModel(
                     inkColorId = inkColorId
                 )
                 studyStampRepo.addStamp(stamp)
-                emitToast("Study Stamp pressed! ${stamp.durationMinutes}m ${stamp.subject} saved privately on device.")
+                val syncedChapter = cbsePrepRepo.recordStampForChapter(stamp.subject, stamp.chapterTag)
+                AspectScheduleWidgetProvider.requestUpdateAll(appContext)
+                val syncNote = if (syncedChapter != null) " \u2022 Syllabus synced: $syncedChapter!" else ""
+                emitToast("Study Stamp pressed! ${stamp.durationMinutes}m ${stamp.subject} saved privately.$syncNote")
             } else {
                 emitToast("Could not read that desk photo. Please try again.", accentAmber = true)
             }
@@ -973,7 +996,52 @@ class AspectTrackerViewModel(
     fun deleteStudyStamp(stampId: String) {
         viewModelScope.launch {
             studyStampRepo.deleteStamp(stampId)
+            AspectScheduleWidgetProvider.requestUpdateAll(appContext)
             emitToast("Study Stamp removed from your Stamp Book", accentAmber = true)
+        }
+    }
+
+    fun setChapterMastery(chapterId: String, mastery: ChapterMastery) {
+        viewModelScope.launch {
+            cbsePrepRepo.setChapterMastery(chapterId, mastery)
+        }
+    }
+
+    fun saveMistakeCard(analysis: MistakeAnalysisResult) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val card = MistakeCard(
+                subject = analysis.subject,
+                topic = analysis.topic,
+                questionSummary = analysis.questionSummary,
+                mistakeMade = analysis.mistakeMade,
+                conceptFix = analysis.conceptFix,
+                recallQuestion = analysis.recallQuestion,
+                recallAnswer = analysis.recallAnswer,
+                createdAtMs = now,
+                nextReviewAtMs = now + MistakeCard.THREE_DAYS_MS,
+                reviewStage = 0
+            )
+            cbsePrepRepo.addMistakeCard(card)
+            emitToast("Saved to AI Mistake Notebook! Scheduled for 3d & 7d Shield Quick Recall.")
+        }
+    }
+
+    fun reviewMistakeCard(cardId: String, recalledCorrectly: Boolean) {
+        viewModelScope.launch {
+            cbsePrepRepo.advanceMistakeReview(cardId, recalledCorrectly)
+            emitToast(
+                if (recalledCorrectly) "Mistake recall passed! Next review updated."
+                else "Marked for practice again tomorrow.",
+                accentAmber = !recalledCorrectly
+            )
+        }
+    }
+
+    fun deleteMistakeCard(cardId: String) {
+        viewModelScope.launch {
+            cbsePrepRepo.deleteMistakeCard(cardId)
+            emitToast("Mistake card removed", accentAmber = true)
         }
     }
 

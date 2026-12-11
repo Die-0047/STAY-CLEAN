@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.DevicePreferencesRepository
+import com.example.data.TimerPreset
 import com.example.shield.AppUsageSummary
 import com.example.shield.CustomBlockingSchedule
 import com.example.shield.InstalledAppInfo
@@ -13,6 +15,10 @@ import com.example.shield.ShieldPermissionStatus
 import com.example.shield.ShieldPreferencesRepository
 import com.example.shield.ShieldRuntimeBridge
 import com.example.shield.UsageStatsHelper
+import com.example.timer.AmbientSoundscape
+import com.example.timer.AmbientSoundscapePlayer
+import com.example.timer.FocusTimerController
+import com.example.timer.FocusTimerService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +40,7 @@ class ShieldViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), ShieldConfig())
 
     val syncState = ShieldRuntimeBridge.syncState
+    val lectureGuardState = ShieldRuntimeBridge.lectureGuardState
 
     private val _permissions = MutableStateFlow(UsageStatsHelper.checkPermissions(appContext))
     val permissions: StateFlow<ShieldPermissionStatus> = _permissions.asStateFlow()
@@ -454,6 +461,55 @@ class ShieldViewModel(
         viewModelScope.launch {
             repo.stopManualFocusSession()
             emitToast("Focus Session ended.")
+        }
+    }
+
+    /**
+     * 1-Tap "Panic Lock" Rescue from Doomscroll:
+     * Immediately starts a 30-min Deep Focus timer, turns on Brown Noise, and strictly locks all distracting apps.
+     */
+    fun triggerPanicLock30m() {
+        viewModelScope.launch {
+            val cfg = repo.getSnapshot()
+            DevicePreferencesRepository(appContext).setAmbientSoundscape(AmbientSoundscape.BROWN_NOISE.id)
+            AmbientSoundscapePlayer.start(AmbientSoundscape.BROWN_NOISE)
+            FocusTimerService.reset(appContext, TimerPreset.PANIC_LOCK)
+            FocusTimerService.startOrResume(appContext, eyeRestEnabled = true)
+            repo.startManualFocusSession(
+                durationMinutes = 30,
+                label = "30m Panic Lock Rescue",
+                packages = cfg.guardedAppPackages
+            )
+            emitToast("PANIC LOCK ON: 30m Deep Focus + Brown Noise + All Distractions Locked!", accentAmber = true)
+        }
+    }
+
+    fun startYouTubeLectureGuard(chapterTopic: String, checkInMinutes: Int = 10) {
+        val clean = chapterTopic.trim().ifBlank { "CBSE Class 10 Lecture" }
+        ShieldRuntimeBridge.startYouTubeLectureGuard(appContext, clean, checkInMinutes)
+        emitToast("YouTube Lecture Guard ON for \"$clean\" (${checkInMinutes}m check-ins, Shorts still blocked!)")
+    }
+
+    fun stopYouTubeLectureGuard() {
+        ShieldRuntimeBridge.stopYouTubeLectureGuard(appContext)
+        emitToast("YouTube Lecture Guard turned off.", accentAmber = true)
+    }
+
+    fun startBoardExamStrictLock(subject: String, totalMinutes: Int = 195) {
+        viewModelScope.launch {
+            val cfg = repo.getSnapshot()
+            repo.startManualFocusSession(
+                durationMinutes = totalMinutes,
+                label = "CBSE $subject Board Paper",
+                packages = cfg.guardedAppPackages
+            )
+            emitToast("CBSE $subject Board Exam Lock armed (${totalMinutes}m).")
+        }
+    }
+
+    fun stopBoardExamStrictLock() {
+        viewModelScope.launch {
+            repo.stopManualFocusSession()
         }
     }
 

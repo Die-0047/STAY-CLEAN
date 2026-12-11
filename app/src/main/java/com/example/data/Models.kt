@@ -120,6 +120,14 @@ enum class TimerPreset(
         phaseLabel = "8\u20139 PM Workout Timer",
         subtitle = "7m knee warm-up \u2192 Boxing/Strength \u2192 8m stretch"
     ),
+    PANIC_LOCK(
+        id = "30-panic",
+        chipLabel = "30m Panic Lock",
+        workSeconds = 30 * 60,
+        restSeconds = 0,
+        phaseLabel = "Panic Lock Rescue (30m)",
+        subtitle = "Brown Noise + Strict Lock \u2014 instant rescue from doomscroll"
+    ),
     MOCK_EXAM(
         id = "180-mock",
         chipLabel = "3h Mock Exam",

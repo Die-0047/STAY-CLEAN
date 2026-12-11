@@ -857,6 +857,8 @@ private fun MiniPostageStampTile(
 fun SnapStudyStampDialog(
     initialDurationMinutes: Int?,
     completedSessionLabel: String?,
+    initialSubject: String? = null,
+    initialChapterTag: String? = null,
     onSaveStamp: (
         photoUri: Uri,
         durationMinutes: Int,
@@ -880,8 +882,12 @@ fun SnapStudyStampDialog(
     var selectedDuration by remember(initialDurationMinutes) {
         mutableIntStateOf((initialDurationMinutes ?: 50).coerceIn(5, 300))
     }
-    var selectedSubject by remember { mutableStateOf("Revision") }
-    var chapterTagDraft by remember { mutableStateOf("") }
+    var selectedSubject by remember(initialSubject) {
+        mutableStateOf(initialSubject?.takeIf { it.isNotBlank() } ?: "Revision")
+    }
+    var chapterTagDraft by remember(initialChapterTag) {
+        mutableStateOf(initialChapterTag?.take(48).orEmpty())
+    }
     var noteDraft by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(StampPhotoFilter.WARM_FILM) }
     var selectedInkColor by remember { mutableStateOf(StampInkColor.CRIMSON) }
