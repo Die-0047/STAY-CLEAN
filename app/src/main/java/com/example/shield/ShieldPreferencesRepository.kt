@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 
 private val Context.aspectShieldPrefs: DataStore<Preferences> by preferencesDataStore(
@@ -71,6 +72,12 @@ class ShieldPreferencesRepository(context: Context) {
         val APP_LIMITS_JSON = stringPreferencesKey("app_limits_json")
         val BLOCKED_WEBSITES_JSON = stringPreferencesKey("blocked_websites_json")
         val BLOCKED_KEYWORDS_JSON = stringPreferencesKey("blocked_browser_keywords_json")
+        val PERMANENT_ADULT_BLOCK = booleanPreferencesKey("permanent_adult_block_enabled")
+        val PERMANENT_BLOCKED_WEBSITES = stringSetPreferencesKey("permanent_blocked_websites")
+        val PERMANENT_BLOCKED_KEYWORDS = stringSetPreferencesKey("permanent_blocked_keywords")
+        val MASTER_APP_DISABLED = booleanPreferencesKey("master_app_disabled")
+        val MASTER_OFF_REASON = stringPreferencesKey("master_off_reason")
+        val MASTER_OFF_TIMESTAMP_MS = longPreferencesKey("master_off_timestamp_ms")
         val CUSTOM_SCHEDULES_JSON = stringPreferencesKey("custom_schedules_json")
         val SCHEDULE_ALERTS = booleanPreferencesKey("schedule_alerts_enabled")
 
@@ -80,6 +87,16 @@ class ShieldPreferencesRepository(context: Context) {
 
         val SHORTCUTS_JSON = stringPreferencesKey("shortcuts_json")
         val BOOKMARKS_JSON = stringPreferencesKey("bookmarks_json")
+
+        val WHITELIST_ONLY_ENABLED = booleanPreferencesKey("whitelist_only_enabled")
+        val WHITELIST_AUTO_WITH_FOCUS = booleanPreferencesKey("whitelist_auto_with_focus")
+        val WHITELISTED_PACKAGES = stringSetPreferencesKey("whitelisted_app_packages")
+        val WHITELIST_INITIALIZED = booleanPreferencesKey("whitelist_initialized")
+        val SETTINGS_TAMPER_GUARD = booleanPreferencesKey("settings_tamper_guard_enabled")
+        val SPLIT_SCREEN_GUARD = booleanPreferencesKey("split_screen_guard_enabled")
+        val SILENCE_NOTIFS_FOCUS = booleanPreferencesKey("silence_notifs_during_focus")
+        val SILENCED_TODAY = intPreferencesKey("silenced_notifs_today")
+        val SILENCED_DIGEST_JSON = stringPreferencesKey("silenced_digest_json")
 
         val STATS_DATE_ISO = stringPreferencesKey("stats_date_iso")
         val PAUSES_TODAY = intPreferencesKey("pauses_today")
@@ -105,6 +122,18 @@ class ShieldPreferencesRepository(context: Context) {
             prefs[Keys.GUARDED_PACKAGES] ?: emptySet()
         } else {
             DEFAULT_DISTRACTING_PACKAGES
+        }
+
+        val whitelistInitialized = prefs[Keys.WHITELIST_INITIALIZED] ?: false
+        val whitelistedPackages = if (whitelistInitialized) {
+            prefs[Keys.WHITELISTED_PACKAGES] ?: emptySet()
+        } else {
+            DEFAULT_WHITELISTED_STUDY_PACKAGES
+        }
+        val silencedDigest = if (sameDay) {
+            prefs[Keys.SILENCED_DIGEST_JSON]?.let { parseSilencedDigest(it) } ?: emptyList()
+        } else {
+            emptyList()
         }
 
         val websites = prefs[Keys.BLOCKED_WEBSITES_JSON]?.let { parseStringList(it) }
@@ -164,6 +193,12 @@ class ShieldPreferencesRepository(context: Context) {
             appDailyLimits = appLimits,
             blockedWebsites = websites,
             blockedBrowserKeywords = keywords,
+            permanentAdultBlockEnabled = prefs[Keys.PERMANENT_ADULT_BLOCK] ?: false,
+            permanentBlockedWebsites = prefs[Keys.PERMANENT_BLOCKED_WEBSITES] ?: emptySet(),
+            permanentBlockedKeywords = prefs[Keys.PERMANENT_BLOCKED_KEYWORDS] ?: emptySet(),
+            masterAppDisabled = prefs[Keys.MASTER_APP_DISABLED] ?: false,
+            masterOffReason = prefs[Keys.MASTER_OFF_REASON] ?: "",
+            masterOffTimestampMs = prefs[Keys.MASTER_OFF_TIMESTAMP_MS] ?: 0L,
             customSchedules = schedules,
             scheduleEndingAlertsEnabled = prefs[Keys.SCHEDULE_ALERTS] ?: true,
             manualFocusSessionEndMs = prefs[Keys.MANUAL_FOCUS_END_MS] ?: 0L,
@@ -171,6 +206,14 @@ class ShieldPreferencesRepository(context: Context) {
             manualFocusSessionPackages = prefs[Keys.MANUAL_FOCUS_PACKAGES] ?: emptySet(),
             shortcuts = shortcuts,
             bookmarks = bookmarks,
+            whitelistOnlyEnabled = prefs[Keys.WHITELIST_ONLY_ENABLED] ?: false,
+            whitelistAutoWithFocus = prefs[Keys.WHITELIST_AUTO_WITH_FOCUS] ?: false,
+            whitelistedAppPackages = whitelistedPackages,
+            settingsTamperGuardEnabled = prefs[Keys.SETTINGS_TAMPER_GUARD] ?: true,
+            splitScreenGuardEnabled = prefs[Keys.SPLIT_SCREEN_GUARD] ?: true,
+            silenceNotificationsDuringFocus = prefs[Keys.SILENCE_NOTIFS_FOCUS] ?: true,
+            silencedNotificationsToday = if (sameDay) (prefs[Keys.SILENCED_TODAY] ?: 0) else 0,
+            silencedDigest = silencedDigest,
             statsDateIso = today,
             pausesTriggeredToday = if (sameDay) (prefs[Keys.PAUSES_TODAY] ?: 0) else 0,
             distractionsBlockedToday = if (sameDay) (prefs[Keys.BLOCKED_TODAY] ?: 0) else 0,
@@ -290,12 +333,105 @@ class ShieldPreferencesRepository(context: Context) {
         }
     }
 
-    suspend fun removeBlockedKeyword(keyword: String) {
+    suspend fun removeBlockedKeyword(keyword: String): Boolean {
+        var removed = false
         appContext.aspectShieldPrefs.edit { prefs ->
+            val permSet = prefs[Keys.PERMANENT_BLOCKED_KEYWORDS] ?: emptySet()
+            if (permSet.any { it.equals(keyword, ignoreCase = true) }) {
+                removed = false
+                return@edit
+            }
             val list = (prefs[Keys.BLOCKED_KEYWORDS_JSON]?.let { parseStringList(it) }
                 ?: DEFAULT_BLOCKED_KEYWORDS).filterNot { it.equals(keyword, ignoreCase = true) }
             prefs[Keys.BLOCKED_KEYWORDS_JSON] = encodeStringList(list)
+            removed = true
         }
+        return removed
+    }
+
+    suspend fun enablePermanentAdultBlock() {
+        appContext.aspectShieldPrefs.edit { prefs ->
+            prefs[Keys.PERMANENT_ADULT_BLOCK] = true
+        }
+    }
+
+    suspend fun setMasterAppDisabled(disabled: Boolean, reason: String = "") {
+        appContext.aspectShieldPrefs.edit { prefs ->
+            prefs[Keys.MASTER_APP_DISABLED] = disabled
+            if (disabled) {
+                prefs[Keys.MASTER_OFF_REASON] = reason.trim().take(200)
+                prefs[Keys.MASTER_OFF_TIMESTAMP_MS] = System.currentTimeMillis()
+                prefs[Keys.MANUAL_FOCUS_END_MS] = 0L
+            } else {
+                prefs[Keys.MASTER_OFF_REASON] = ""
+                prefs[Keys.MASTER_OFF_TIMESTAMP_MS] = 0L
+            }
+        }
+    }
+
+    /**
+     * Permanently locks a website domain OR any plain topic/name (e.g. "adult", "betting", "gaming")
+     * so it cannot be removed once locked. If the input targets adult content, also locks the full
+     * on-device Permanent Adult Content Shield.
+     */
+    suspend fun addPermanentWebBlock(rawInput: String): String? {
+        val trimmed = rawInput.trim()
+        if (trimmed.length < 2) return null
+
+        val lower = trimmed.lowercase(Locale.US)
+        val triggersAdult = isAdultTriggerTerm(lower)
+        val looksLikeDomain = !lower.contains(" ") && lower.contains(".") && lower.length >= 4
+
+        var displayLabel = trimmed
+        appContext.aspectShieldPrefs.edit { prefs ->
+            if (triggersAdult) {
+                prefs[Keys.PERMANENT_ADULT_BLOCK] = true
+                displayLabel = "Adult Content Shield (18+)"
+            }
+
+            if (looksLikeDomain) {
+                val cleanSite = normalizeWebsiteRule(lower)
+                if (cleanSite.isNotBlank()) {
+                    val sites = (prefs[Keys.BLOCKED_WEBSITES_JSON]?.let { parseStringList(it) }
+                        ?: DEFAULT_BLOCKED_WEBSITES).toMutableList()
+                    if (sites.none { it.equals(cleanSite, ignoreCase = true) }) {
+                        sites.add(cleanSite)
+                    }
+                    prefs[Keys.BLOCKED_WEBSITES_JSON] = encodeStringList(sites)
+                    val permSites = (prefs[Keys.PERMANENT_BLOCKED_WEBSITES] ?: emptySet()).toMutableSet()
+                    permSites.add(cleanSite)
+                    prefs[Keys.PERMANENT_BLOCKED_WEBSITES] = permSites
+
+                    // Also lock the core site name as a keyword so searching its name is blocked too
+                    val coreName = cleanSite.substringBefore("/").substringBefore(".")
+                    if (coreName.length >= 3 && coreName !in setOf("www", "com", "org", "net")) {
+                        val kws = (prefs[Keys.BLOCKED_KEYWORDS_JSON]?.let { parseStringList(it) }
+                            ?: DEFAULT_BLOCKED_KEYWORDS).toMutableList()
+                        if (kws.none { it.equals(coreName, ignoreCase = true) }) {
+                            kws.add(coreName)
+                        }
+                        prefs[Keys.BLOCKED_KEYWORDS_JSON] = encodeStringList(kws)
+                        val permKws = (prefs[Keys.PERMANENT_BLOCKED_KEYWORDS] ?: emptySet()).toMutableSet()
+                        permKws.add(coreName)
+                        prefs[Keys.PERMANENT_BLOCKED_KEYWORDS] = permKws
+                    }
+                    if (!triggersAdult) displayLabel = cleanSite
+                }
+            } else if (!triggersAdult || lower !in ADULT_TRIGGER_INPUTS) {
+                val cleanKw = lower
+                val kws = (prefs[Keys.BLOCKED_KEYWORDS_JSON]?.let { parseStringList(it) }
+                    ?: DEFAULT_BLOCKED_KEYWORDS).toMutableList()
+                if (kws.none { it.equals(cleanKw, ignoreCase = true) }) {
+                    kws.add(cleanKw)
+                }
+                prefs[Keys.BLOCKED_KEYWORDS_JSON] = encodeStringList(kws)
+                val permKws = (prefs[Keys.PERMANENT_BLOCKED_KEYWORDS] ?: emptySet()).toMutableSet()
+                permKws.add(cleanKw)
+                prefs[Keys.PERMANENT_BLOCKED_KEYWORDS] = permKws
+                if (!triggersAdult) displayLabel = cleanKw
+            }
+        }
+        return displayLabel
     }
 
     suspend fun setAllowedSessionMinutes(minutes: Int) {
@@ -425,12 +561,20 @@ class ShieldPreferencesRepository(context: Context) {
         }
     }
 
-    suspend fun removeBlockedWebsite(domain: String) {
+    suspend fun removeBlockedWebsite(domain: String): Boolean {
+        var removed = false
         appContext.aspectShieldPrefs.edit { prefs ->
+            val permSet = prefs[Keys.PERMANENT_BLOCKED_WEBSITES] ?: emptySet()
+            if (permSet.any { it.equals(domain, ignoreCase = true) }) {
+                removed = false
+                return@edit
+            }
             val list = (prefs[Keys.BLOCKED_WEBSITES_JSON]?.let { parseStringList(it) }
                 ?: DEFAULT_BLOCKED_WEBSITES).filterNot { it.equals(domain, ignoreCase = true) }
             prefs[Keys.BLOCKED_WEBSITES_JSON] = encodeStringList(list)
+            removed = true
         }
+        return removed
     }
 
     suspend fun saveCustomSchedule(schedule: CustomBlockingSchedule) {
@@ -563,12 +707,92 @@ class ShieldPreferencesRepository(context: Context) {
         }
     }
 
+    suspend fun setWhitelistOnlyEnabled(enabled: Boolean) {
+        appContext.aspectShieldPrefs.edit { it[Keys.WHITELIST_ONLY_ENABLED] = enabled }
+    }
+
+    suspend fun setWhitelistAutoWithFocus(enabled: Boolean) {
+        appContext.aspectShieldPrefs.edit { it[Keys.WHITELIST_AUTO_WITH_FOCUS] = enabled }
+    }
+
+    suspend fun toggleWhitelistedPackage(packageName: String) {
+        appContext.aspectShieldPrefs.edit { prefs ->
+            val initialized = prefs[Keys.WHITELIST_INITIALIZED] ?: false
+            val current = (if (initialized) prefs[Keys.WHITELISTED_PACKAGES] else DEFAULT_WHITELISTED_STUDY_PACKAGES)
+                ?.toMutableSet() ?: mutableSetOf()
+            if (packageName in current) current.remove(packageName) else current.add(packageName)
+            prefs[Keys.WHITELIST_INITIALIZED] = true
+            prefs[Keys.WHITELISTED_PACKAGES] = current
+        }
+    }
+
+    suspend fun setSettingsTamperGuardEnabled(enabled: Boolean) {
+        appContext.aspectShieldPrefs.edit { it[Keys.SETTINGS_TAMPER_GUARD] = enabled }
+    }
+
+    suspend fun setSplitScreenGuardEnabled(enabled: Boolean) {
+        appContext.aspectShieldPrefs.edit { it[Keys.SPLIT_SCREEN_GUARD] = enabled }
+    }
+
+    suspend fun setSilenceNotificationsDuringFocus(enabled: Boolean) {
+        appContext.aspectShieldPrefs.edit { it[Keys.SILENCE_NOTIFS_FOCUS] = enabled }
+    }
+
+    suspend fun recordSilencedNotification(packageName: String, appName: String) {
+        val today = todayIsoDate()
+        val now = System.currentTimeMillis()
+        appContext.aspectShieldPrefs.edit { prefs ->
+            val sameDay = prefs[Keys.STATS_DATE_ISO] == today
+            if (!sameDay) {
+                prefs[Keys.STATS_DATE_ISO] = today
+                prefs[Keys.PAUSES_TODAY] = 0
+                prefs[Keys.BLOCKED_TODAY] = 0
+                prefs[Keys.REELS_BLOCKED_TODAY] = 0
+                prefs[Keys.SILENCED_TODAY] = 0
+                prefs[Keys.SILENCED_DIGEST_JSON] = "[]"
+            }
+            prefs[Keys.SILENCED_TODAY] = (prefs[Keys.SILENCED_TODAY] ?: 0) + 1
+            val currentList = (prefs[Keys.SILENCED_DIGEST_JSON]?.let { parseSilencedDigest(it) } ?: emptyList())
+                .toMutableList()
+            val idx = currentList.indexOfFirst { it.packageName == packageName }
+            if (idx >= 0) {
+                val existing = currentList[idx]
+                currentList[idx] = existing.copy(
+                    appName = appName.ifBlank { existing.appName },
+                    count = existing.count + 1,
+                    lastTimestampMs = now
+                )
+            } else {
+                currentList.add(
+                    0,
+                    SilencedNotificationEntry(
+                        packageName = packageName,
+                        appName = appName.ifBlank { packageName },
+                        count = 1,
+                        lastTimestampMs = now
+                    )
+                )
+            }
+            val sorted = currentList.sortedByDescending { it.lastTimestampMs }.take(15)
+            prefs[Keys.SILENCED_DIGEST_JSON] = encodeSilencedDigest(sorted)
+        }
+    }
+
+    suspend fun clearSilencedDigest() {
+        appContext.aspectShieldPrefs.edit { prefs ->
+            prefs[Keys.SILENCED_TODAY] = 0
+            prefs[Keys.SILENCED_DIGEST_JSON] = "[]"
+        }
+    }
+
     suspend fun clearLocalHistory() {
         appContext.aspectShieldPrefs.edit { prefs ->
             prefs[Keys.STATS_DATE_ISO] = todayIsoDate()
             prefs[Keys.PAUSES_TODAY] = 0
             prefs[Keys.BLOCKED_TODAY] = 0
             prefs[Keys.REELS_BLOCKED_TODAY] = 0
+            prefs[Keys.SILENCED_TODAY] = 0
+            prefs[Keys.SILENCED_DIGEST_JSON] = "[]"
             prefs[Keys.WEEKLY_KEY] = currentWeekKey()
             prefs[Keys.WEEKLY_BLOCKED] = 0
             prefs[Keys.WEEKLY_REELS] = 0
@@ -830,6 +1054,32 @@ class ShieldPreferencesRepository(context: Context) {
                 put("start", p.startHHmm)
                 put("end", p.endHHmm)
                 put("builtIn", p.builtIn)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseSilencedDigest(json: String): List<SilencedNotificationEntry> = runCatching {
+        val arr = JSONArray(json)
+        List(arr.length()) { idx ->
+            val o = arr.getJSONObject(idx)
+            SilencedNotificationEntry(
+                packageName = o.optString("pkg", ""),
+                appName = o.optString("app", "App"),
+                count = o.optInt("count", 1).coerceAtLeast(1),
+                lastTimestampMs = o.optLong("ts", 0L)
+            )
+        }.filter { it.packageName.isNotBlank() }
+    }.getOrDefault(emptyList())
+
+    private fun encodeSilencedDigest(list: List<SilencedNotificationEntry>): String {
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("pkg", item.packageName)
+                put("app", item.appName)
+                put("count", item.count)
+                put("ts", item.lastTimestampMs)
             })
         }
         return arr.toString()

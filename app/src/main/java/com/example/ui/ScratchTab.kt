@@ -55,7 +55,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Spellcheck
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.unit.dp
+import com.example.ai.HandwritingCheckUiState
 import com.example.data.ScratchStrokeDoc
 import com.example.ui.theme.LocalAspectColors
 import com.example.ui.theme.Slate900
@@ -79,9 +88,12 @@ private val PEN_WIDTHS = listOf(
 fun ScratchTab(
     strokes: List<ScratchStrokeDoc>,
     cloudNotes: String,
+    handwritingState: HandwritingCheckUiState = HandwritingCheckUiState.Idle,
     onStrokeCompleted: (colorHex: String, width: Float, eraser: Boolean, points: List<Pair<Float, Float>>) -> Unit,
     onUndoStroke: () -> Unit,
     onClearCanvas: () -> Unit,
+    onCheckHandwriting: (Bitmap) -> Unit = {},
+    onClearHandwritingCheck: () -> Unit = {},
     onNotesChanged: (String) -> Unit,
     onClearNotes: () -> Unit,
     onAskAiRecallCheck: (String) -> Unit
@@ -365,6 +377,115 @@ fun ScratchTab(
                         )
                     }
                 }
+
+                // Scratchpad "Check My Handwriting" AI Solver Button + Feedback
+                OutlinedButton(
+                    onClick = {
+                        if (strokes.isNotEmpty()) {
+                            val bmp = renderStrokesToHighContrastBitmap(strokes)
+                            onCheckHandwriting(bmp)
+                        }
+                    },
+                    enabled = strokes.isNotEmpty() && handwritingState !is HandwritingCheckUiState.Loading,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (strokes.isNotEmpty()) extras.cyanAccent.copy(alpha = 0.65f) else extras.glassBorder
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = extras.cyanAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("scratch_check_handwriting_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Spellcheck,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (handwritingState is HandwritingCheckUiState.Loading) {
+                            "Reading your canvas handwriting..."
+                        } else {
+                            "Check My Handwriting (Maths / Chem AI)"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                when (handwritingState) {
+                    HandwritingCheckUiState.Idle -> Unit
+                    HandwritingCheckUiState.Loading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = extras.cyanAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Checking signs, steps & balanced atoms...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extras.mutedText
+                            )
+                        }
+                    }
+                    is HandwritingCheckUiState.Streaming, is HandwritingCheckUiState.Success -> {
+                        val contentText = when (handwritingState) {
+                            is HandwritingCheckUiState.Streaming -> handwritingState.text
+                            is HandwritingCheckUiState.Success -> handwritingState.text
+                            else -> ""
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = extras.cyanAccent.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, extras.cyanAccent.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "GEMINI HANDWRITING CHECK",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extras.cyanAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(
+                                        onClick = onClearHandwritingCheck,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Dismiss handwriting check",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = contentText,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                    is HandwritingCheckUiState.Error -> {
+                        Text(
+                            text = handwritingState.message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.roseAccent
+                        )
+                    }
+                }
             }
         }
 
@@ -474,4 +595,46 @@ private fun parseHexColor(hex: String): Color {
     } catch (_: Exception) {
         Color(0xFF22D3EE)
     }
+}
+
+private fun renderStrokesToHighContrastBitmap(strokes: List<ScratchStrokeDoc>): Bitmap {
+    val width = 960
+    val height = 640
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bitmap)
+    canvas.drawColor(AndroidColor.WHITE)
+
+    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+        style = AndroidPaint.Style.STROKE
+        strokeCap = AndroidPaint.Cap.ROUND
+        strokeJoin = AndroidPaint.Join.ROUND
+    }
+
+    strokes.forEach { stroke ->
+        val pts = stroke.points
+        if (pts.isEmpty()) return@forEach
+        paint.color = when {
+            stroke.eraser -> AndroidColor.WHITE
+            stroke.colorHex.equals("#F8FAFC", ignoreCase = true) -> AndroidColor.parseColor("#0F172A")
+            stroke.colorHex.equals("#22D3EE", ignoreCase = true) -> AndroidColor.parseColor("#0369A1")
+            stroke.colorHex.equals("#FB7185", ignoreCase = true) -> AndroidColor.parseColor("#BE123C")
+            else -> AndroidColor.parseColor("#0F172A")
+        }
+        paint.strokeWidth = (stroke.strokeWidth.toFloat() * 2.2f).coerceIn(4f, 36f)
+        val path = AndroidPath()
+        val x0 = ((pts[0]["x"] as? Number)?.toFloat() ?: 0f) * width
+        val y0 = ((pts[0]["y"] as? Number)?.toFloat() ?: 0f) * height
+        path.moveTo(x0, y0)
+        if (pts.size == 1) {
+            path.lineTo(x0 + 1f, y0 + 1f)
+        } else {
+            for (i in 1 until pts.size) {
+                val xi = ((pts[i]["x"] as? Number)?.toFloat() ?: 0f) * width
+                val yi = ((pts[i]["y"] as? Number)?.toFloat() ?: 0f) * height
+                path.lineTo(xi, yi)
+            }
+        }
+        canvas.drawPath(path, paint)
+    }
+    return bitmap
 }

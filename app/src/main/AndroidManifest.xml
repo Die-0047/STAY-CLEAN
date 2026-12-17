@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -64,6 +67,15 @@
             android:noHistory="true"
             android:theme="@style/Theme.MyApplication" />
 
+        <activity
+            android:name=".alarm.AlarmRingingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.MyApplication" />
+
         <service
             android:name=".timer.FocusTimerService"
             android:exported="false"
@@ -97,6 +109,16 @@
                 android:resource="@xml/aspect_shield_accessibility_config" />
         </service>
 
+        <service
+            android:name=".shield.AspectNotificationSilencerService"
+            android:exported="true"
+            android:label="@string/shield_notification_silencer_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".reminders.DailyReminderReceiver"
             android:exported="false" />
@@ -117,8 +139,39 @@
             android:name=".reminders.PersistentNotificationActionReceiver"
             android:exported="false" />
 
+        <service
+            android:name=".shield.AspectAdultDnsVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local-only SafeSearch DNS filter blocking known adult and distraction domains on-device." />
+        </service>
+
+        <receiver
+            android:name=".discipline.DisciplineCheckReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".shield.ShieldRelockReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".alarm.AlarmRingingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-configured wake-up alarm audio and interactive dismiss mission controller." />
+        </service>
+
+        <receiver
+            android:name=".alarm.AlarmReceiver"
             android:exported="false" />
 
         <receiver

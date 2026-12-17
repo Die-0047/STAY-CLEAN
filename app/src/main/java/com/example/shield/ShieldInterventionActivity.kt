@@ -102,54 +102,156 @@ class ShieldInterventionActivity : ComponentActivity() {
         val isPreview = intent.getBooleanExtra(EXTRA_IS_PREVIEW, false)
 
         val shieldRepo = ShieldPreferencesRepository(applicationContext)
+        val disciplineRepo = com.example.discipline.DisciplineRepository(applicationContext)
 
         setContent {
             val config by shieldRepo.configFlow.collectAsStateWithLifecycle(initialValue = ShieldConfig())
+            val disciplineConfig by disciplineRepo.configFlow.collectAsStateWithLifecycle(
+                initialValue = com.example.discipline.DisciplineConfig()
+            )
             val scope = rememberCoroutineScope()
 
             AspectTrackerTheme(darkTheme = true) {
-                ShieldInterventionScreen(
-                    mode = mode,
-                    targetName = targetName,
-                    reason = reason,
-                    isPreview = isPreview,
-                    config = config,
-                    onCloseAndFocus = {
-                        if (!isPreview) {
-                            scope.launch { shieldRepo.recordDistractionBlocked() }
-                            navigateBackToSafety()
-                        } else {
-                            finish()
-                        }
-                    },
-                    onContinue = { purpose, allowedMinutes ->
-                        if (!isPreview && targetPackage.isNotBlank()) {
-                            ShieldRuntimeBridge.grantTemporaryAccess(
-                                packageName = targetPackage,
-                                minutes = allowedMinutes,
-                                context = applicationContext,
-                                appLabel = targetName
+                if (mode == InterventionMode.ADULT_ACCOUNTABILITY_CALL) {
+                    AdultAccountabilityCallScreen(
+                        contactLabel = targetName,
+                        phoneNumber = targetPackage,
+                        reason = reason,
+                        onCallNow = {
+                            com.example.discipline.AccountabilityCallHelper.launchDialer(
+                                this@ShieldInterventionActivity,
+                                targetPackage
                             )
-                            if (config.intentionsEnabled) {
-                                scope.launch {
-                                    shieldRepo.recordIntention(
-                                        appName = targetName,
-                                        packageName = targetPackage,
-                                        purpose = purpose,
-                                        allowedMinutes = allowedMinutes
+                            finish()
+                        },
+                        onOpenUrgeReset = {
+                            val resetIntent = Intent(this@ShieldInterventionActivity, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                putExtra(MainActivity.EXTRA_OPEN_TAB, com.example.discipline.DisciplineRuntimeBus.PROMPT_URGE_RESET)
+                            }
+                            startActivity(resetIntent)
+                            finish()
+                        },
+                        onReturnHome = {
+                            navigateBackToSafety()
+                        }
+                    )
+                } else if (mode == InterventionMode.TIME_WASTE_15M || mode == InterventionMode.TIME_WASTE_20M) {
+                    val productiveApps = remember(disciplineConfig.productiveWhitelistPackages, config.whitelistedAppPackages) {
+                        val merged = disciplineConfig.productiveWhitelistPackages + config.whitelistedAppPackages
+                        merged.mapNotNull { pkg ->
+                            packageManager.getLaunchIntentForPackage(pkg)?.let {
+                                pkg to UsageStatsHelper.resolveAppLabel(applicationContext, pkg)
+                            }
+                        }.take(6)
+                    }
+                    TimeWasteInterventionScreen(
+                        isRestrictStage = mode == InterventionMode.TIME_WASTE_20M,
+                        targetName = targetName,
+                        reason = reason,
+                        productiveApps = productiveApps,
+                        onStartStudying = {
+                            scope.launch {
+                                disciplineRepo.recordTimeWasteIntervention(won = true)
+                                com.example.discipline.TimeWasteDetector.resetTracking()
+                            }
+                            val intent = Intent(this@ShieldInterventionActivity, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                putExtra(MainActivity.EXTRA_OPEN_TAB, PauseOverlayController.DETOUR_TIMER)
+                            }
+                            startActivity(intent)
+                            finish()
+                        },
+                        onPhysicalBreak = {
+                            scope.launch {
+                                disciplineRepo.recordTimeWasteIntervention(won = true)
+                                com.example.discipline.TimeWasteDetector.resetTracking()
+                            }
+                            val intent = Intent(this@ShieldInterventionActivity, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                putExtra(MainActivity.EXTRA_OPEN_TAB, com.example.discipline.DisciplineRuntimeBus.PROMPT_URGE_RESET)
+                            }
+                            startActivity(intent)
+                            finish()
+                        },
+                        onPlannedBreak5m = {
+                            com.example.discipline.TimeWasteDetector.startPlannedBreak(5)
+                            finish()
+                        },
+                        onOpenProductiveApp = { pkg ->
+                            scope.launch {
+                                disciplineRepo.recordTimeWasteIntervention(won = true)
+                                com.example.discipline.TimeWasteDetector.resetTracking()
+                            }
+                            packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
+                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(launch)
+                            }
+                            finish()
+                        },
+                        onContinueLegitimate = { purpose ->
+                            com.example.discipline.TimeWasteDetector.confirmLegitimateActivity(purpose, 15)
+                            finish()
+                        },
+                        onRestrictApp15m = {
+                            scope.launch {
+                                disciplineRepo.recordTimeWasteIntervention(won = true)
+                                com.example.discipline.TimeWasteDetector.resetTracking()
+                                if (targetPackage.isNotBlank()) {
+                                    shieldRepo.startManualFocusSession(
+                                        durationMinutes = 15,
+                                        label = "15m Break from $targetName",
+                                        packages = setOf(targetPackage)
                                     )
                                 }
                             }
+                            navigateBackToSafety()
                         }
-                        finish()
-                    },
-                    onOpenShortcut = { item ->
-                        openShortcutFromShield(item)
-                    },
-                    onOpenBookmark = { item ->
-                        openUrlFromShield(item.url)
-                    }
-                )
+                    )
+                } else {
+                    ShieldInterventionScreen(
+                        mode = mode,
+                        targetName = targetName,
+                        reason = reason,
+                        isPreview = isPreview,
+                        config = config,
+                        onCloseAndFocus = {
+                            if (!isPreview) {
+                                scope.launch { shieldRepo.recordDistractionBlocked() }
+                                navigateBackToSafety()
+                            } else {
+                                finish()
+                            }
+                        },
+                        onContinue = { purpose, allowedMinutes ->
+                            if (!isPreview && targetPackage.isNotBlank()) {
+                                ShieldRuntimeBridge.grantTemporaryAccess(
+                                    packageName = targetPackage,
+                                    minutes = allowedMinutes,
+                                    context = applicationContext,
+                                    appLabel = targetName
+                                )
+                                if (config.intentionsEnabled) {
+                                    scope.launch {
+                                        shieldRepo.recordIntention(
+                                            appName = targetName,
+                                            packageName = targetPackage,
+                                            purpose = purpose,
+                                            allowedMinutes = allowedMinutes
+                                        )
+                                    }
+                                }
+                            }
+                            finish()
+                        },
+                        onOpenShortcut = { item ->
+                            openShortcutFromShield(item)
+                        },
+                        onOpenBookmark = { item ->
+                            openUrlFromShield(item.url)
+                        }
+                    )
+                }
             }
         }
     }
@@ -223,7 +325,9 @@ private fun ShieldInterventionScreen(
     val isStrictBlock = mode == InterventionMode.FOCUS_BLOCK ||
         mode == InterventionMode.LIMIT_REACHED ||
         mode == InterventionMode.WEBSITE_BLOCK ||
-        mode == InterventionMode.SCHEDULE_BLOCK
+        mode == InterventionMode.SCHEDULE_BLOCK ||
+        mode == InterventionMode.WHITELIST_BLOCK ||
+        mode == InterventionMode.TAMPER_GUARD
 
     val palette = remember(config.randomizedPauseMode, mode) {
         if (config.randomizedPauseMode) {
@@ -319,6 +423,11 @@ private fun ShieldInterventionScreen(
                             InterventionMode.LIMIT_REACHED -> "DAILY LIMIT REACHED"
                             InterventionMode.WEBSITE_BLOCK -> "WEBSITE BLOCKED"
                             InterventionMode.SCHEDULE_BLOCK -> "BLOCKING SCHEDULE"
+                            InterventionMode.WHITELIST_BLOCK -> "STUDY SANCTUARY ACTIVE"
+                            InterventionMode.TAMPER_GUARD -> "TAMPER GUARD LOCKED"
+                            InterventionMode.TIME_WASTE_15M -> "10–15 MIN TIME-WASTE CHECK"
+                            InterventionMode.TIME_WASTE_20M -> "20 MIN INTERVENTION"
+                            InterventionMode.ADULT_ACCOUNTABILITY_CALL -> "ACCOUNTABILITY CALL READY"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = accentPrimary,
@@ -659,4 +768,377 @@ private fun paletteIcon(iconKey: String): ImageVector = when (iconKey) {
     "shield" -> Icons.Default.Shield
     "auto_awesome" -> Icons.Default.AutoAwesome
     else -> Icons.Default.Spa
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TimeWasteInterventionScreen(
+    isRestrictStage: Boolean,
+    targetName: String,
+    reason: String,
+    productiveApps: List<Pair<String, String>>,
+    onStartStudying: () -> Unit,
+    onPhysicalBreak: () -> Unit,
+    onPlannedBreak5m: () -> Unit,
+    onOpenProductiveApp: (String) -> Unit,
+    onContinueLegitimate: (String) -> Unit,
+    onRestrictApp15m: () -> Unit
+) {
+    val accent = if (isRestrictStage) Color(0xFFFB7185) else Color(0xFFFBBF24)
+    var purposeText by remember { mutableStateOf("") }
+    var showProductivePicker by remember { mutableStateOf(false) }
+
+    BackHandler {
+        onStartStudying()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Slate950, accent.copy(alpha = 0.16f), Slate950)
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+            ) {
+                Text(
+                    text = if (isRestrictStage) "20-MIN TIME-WASTE GUARD" else "INTELLIGENT FOCUS CHECK",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+
+            Text(
+                text = "Take Control of Your Time",
+                style = MaterialTheme.typography.headlineSmall,
+                color = PureWhite,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Slate300,
+                textAlign = TextAlign.Center
+            )
+
+            Button(
+                onClick = onStartStudying,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22D3EE), contentColor = Slate950),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tw_start_studying_btn")
+            ) {
+                Text("1. Start studying (+20 XP)", fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedButton(
+                onClick = onPhysicalBreak,
+                border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 13.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tw_physical_break_btn")
+            ) {
+                Text("2. Take a physical break (+20 XP)", color = Color(0xFF34D399), fontWeight = FontWeight.SemiBold)
+            }
+
+            OutlinedButton(
+                onClick = onPlannedBreak5m,
+                border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 13.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tw_planned_break_5m_btn")
+            ) {
+                Text("3. Start a 5-minute planned break", color = Color(0xFFFBBF24), fontWeight = FontWeight.SemiBold)
+            }
+
+            OutlinedButton(
+                onClick = { showProductivePicker = !showProductivePicker },
+                border = BorderStroke(1.dp, Slate400.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 13.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tw_open_productive_btn")
+            ) {
+                Text("4. Open a productive application", color = PureWhite)
+            }
+
+            if (showProductivePicker) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Slate900.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, Slate400.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (productiveApps.isEmpty()) {
+                            Text(
+                                text = "Add productive study apps to your whitelist inside Dashboard -> Time-Waste Detector.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Slate300
+                            )
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                productiveApps.forEach { (pkg, appLabel) ->
+                                    Surface(
+                                        onClick = { onOpenProductiveApp(pkg) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Slate950,
+                                        border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.45f))
+                                    ) {
+                                        Text(
+                                            text = appLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = PureWhite,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isRestrictStage) {
+                Button(
+                    onClick = onRestrictApp15m,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFB7185), contentColor = Slate950),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 13.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tw_restrict_15m_btn")
+                ) {
+                    Text("Restrict $targetName for 15 minutes", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Slate900.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, Slate400.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "5. Continue with a legitimate activity",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PureWhite,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Class assignment", "School research", "Family call/message").forEach { chip ->
+                            Surface(
+                                onClick = { purposeText = chip },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (purposeText == chip) Color(0xFF22D3EE).copy(alpha = 0.2f) else Slate950,
+                                border = BorderStroke(1.dp, Slate400.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = chip,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate300,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = purposeText,
+                        onValueChange = { purposeText = it.take(80) },
+                        placeholder = { Text("Confirm purpose (e.g., studying chapter notes)") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = Slate400.copy(alpha = 0.4f),
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = { onContinueLegitimate(purposeText) },
+                        enabled = purposeText.trim().length >= 3,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Confirm Purpose & Continue (15m)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdultAccountabilityCallScreen(
+    contactLabel: String,
+    phoneNumber: String,
+    reason: String,
+    onCallNow: () -> Unit,
+    onOpenUrgeReset: () -> Unit,
+    onReturnHome: () -> Unit
+) {
+    val accent = Color(0xFFFB7185)
+    BackHandler {
+        onReturnHome()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Slate950, accent.copy(alpha = 0.2f), Slate950)
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 500.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
+            ) {
+                Text(
+                    text = "ADULT SHIELD • ACCOUNTABILITY CALL",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+
+            Text(
+                text = "Pause & Reach Out Now",
+                style = MaterialTheme.typography.headlineSmall,
+                color = PureWhite,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Slate300,
+                textAlign = TextAlign.Center
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Slate900.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = contactLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PureWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = phoneNumber,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = accent,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "One honest conversation breaks the cycle immediately.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate300,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Button(
+                onClick = onCallNow,
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Slate950),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 15.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("accountability_call_now_button")
+            ) {
+                Text("Call $contactLabel Now", fontWeight = FontWeight.ExtraBold)
+            }
+
+            OutlinedButton(
+                onClick = onOpenUrgeReset,
+                border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 13.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("accountability_urge_reset_button")
+            ) {
+                Text("Open 60-Second Urge Reset", color = Color(0xFF34D399), fontWeight = FontWeight.SemiBold)
+            }
+
+            OutlinedButton(
+                onClick = onReturnHome,
+                border = BorderStroke(1.dp, Slate400.copy(alpha = 0.4f)),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Return to Aspect Tracker", color = Slate300)
+            }
+        }
+    }
 }

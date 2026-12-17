@@ -41,13 +41,15 @@ object FocusTimerPersistence {
     private const val KEY_PHASE_END_WALL_MS = "phase_end_wall_ms"
     private const val KEY_TOTAL_PHASE_SEC = "total_phase_sec"
     private const val KEY_EYE_REST = "eye_rest"
+    private const val KEY_CUSTOM_LABEL = "custom_label"
 
     data class PersistedTimer(
         val preset: TimerPreset,
         val phase: TimerPhase,
         val phaseEndWallMs: Long,
         val totalPhaseSeconds: Int,
-        val eyeRestEnabled: Boolean
+        val eyeRestEnabled: Boolean,
+        val customSessionLabel: String?
     )
 
     fun saveRunning(
@@ -64,6 +66,13 @@ object FocusTimerPersistence {
             .putLong(KEY_PHASE_END_WALL_MS, phaseEndWallMs)
             .putInt(KEY_TOTAL_PHASE_SEC, state.totalPhaseSeconds)
             .putBoolean(KEY_EYE_REST, state.eyeRestEnabled)
+            .apply {
+                if (state.customSessionLabel != null) {
+                    putString(KEY_CUSTOM_LABEL, state.customSessionLabel)
+                } else {
+                    remove(KEY_CUSTOM_LABEL)
+                }
+            }
             .apply()
     }
 
@@ -73,6 +82,7 @@ object FocusTimerPersistence {
             .edit()
             .putBoolean(KEY_RUNNING, false)
             .remove(KEY_PHASE_END_WALL_MS)
+            .remove(KEY_CUSTOM_LABEL)
             .apply()
     }
 
@@ -86,7 +96,8 @@ object FocusTimerPersistence {
         val phase = runCatching { TimerPhase.valueOf(phaseName ?: TimerPhase.WORK.name) }.getOrDefault(TimerPhase.WORK)
         val total = sp.getInt(KEY_TOTAL_PHASE_SEC, preset.workSeconds).coerceAtLeast(1)
         val eyeRest = sp.getBoolean(KEY_EYE_REST, true)
-        return PersistedTimer(preset, phase, endMs, total, eyeRest)
+        val customLabel = sp.getString(KEY_CUSTOM_LABEL, null)?.takeIf { it.isNotBlank() }
+        return PersistedTimer(preset, phase, endMs, total, eyeRest, customLabel)
     }
 }
 
@@ -149,13 +160,20 @@ class FocusTimerService : Service() {
         val remainingMs = persisted.phaseEndWallMs - System.currentTimeMillis()
         val remainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
 
+        val restoredEndRealtime = if (remainingSec > 0) {
+            SystemClock.elapsedRealtime() + remainingMs
+        } else {
+            0L
+        }
         val restoredState = FocusTimerState(
             preset = persisted.preset,
             phase = persisted.phase,
             secondsLeft = remainingSec,
             totalPhaseSeconds = persisted.totalPhaseSeconds,
             running = true,
-            eyeRestEnabled = persisted.eyeRestEnabled
+            eyeRestEnabled = persisted.eyeRestEnabled,
+            endElapsedRealtimeMs = restoredEndRealtime,
+            customSessionLabel = persisted.customSessionLabel
         )
         FocusTimerController.updateState { restoredState }
         promoteToForeground(restoredState)
@@ -163,10 +181,10 @@ class FocusTimerService : Service() {
         if (remainingSec <= 0) {
             serviceScope.launch { handlePhaseFinished(restoredState) }
         } else {
-            phaseEndRealtimeMs = SystemClock.elapsedRealtime() + remainingMs
+            phaseEndRealtimeMs = restoredEndRealtime
             ShieldRuntimeBridge.updateFocusTimerStatus(
                 isWorkRunning = restoredState.phase == TimerPhase.WORK,
-                label = restoredState.preset.phaseLabel
+                label = restoredState.activeTitle
             )
             startTickLoop()
         }
@@ -185,7 +203,8 @@ class FocusTimerService : Service() {
             it.copy(
                 secondsLeft = remaining,
                 totalPhaseSeconds = total,
-                running = true
+                running = true,
+                endElapsedRealtimeMs = phaseEndRealtimeMs
             )
         }
 
@@ -193,7 +212,7 @@ class FocusTimerService : Service() {
         FocusTimerPersistence.saveRunning(this, started, phaseEndWallMs)
         ShieldRuntimeBridge.updateFocusTimerStatus(
             isWorkRunning = started.running && started.phase == TimerPhase.WORK,
-            label = started.preset.phaseLabel
+            label = started.activeTitle
         )
         SoundAlertPlayer.playStartCue(this)
         promoteToForeground(started)
@@ -203,7 +222,7 @@ class FocusTimerService : Service() {
             val prefs = DevicePreferencesRepository(this@FocusTimerService).getSnapshot()
             val scape = AmbientSoundscape.fromId(prefs.ambientSoundscapeId)
             if (started.phase == TimerPhase.WORK && scape != AmbientSoundscape.OFF) {
-                AmbientSoundscapePlayer.start(scape)
+                AmbientSoundscapePlayer.start(scape, volume = prefs.ambientVolume)
             } else {
                 AmbientSoundscapePlayer.stop()
             }
@@ -254,11 +273,18 @@ class FocusTimerService : Service() {
 
         val completedWorkMinutes = (current.totalPhaseSeconds / 60).coerceAtLeast(1)
 
+        if (current.phase == TimerPhase.WORK) {
+            runCatching {
+                com.example.discipline.DisciplineRepository(this)
+                    .recordFocusSessionCompleted(completedWorkMinutes)
+            }
+        }
+
         if (current.phase == TimerPhase.WORK && current.preset.restSeconds > 0) {
             SoundAlertPlayer.playSound(this, selectedSound, vibrate = true, strongVibration = true)
             postCompletionNotification(
                 title = "Focus Complete — Break / Blind Recall",
-                body = "${current.preset.phaseLabel} finished! Switching to ${current.preset.restSeconds / 60}m recovery."
+                body = "${current.activeTitle} finished! Switching to ${current.preset.restSeconds / 60}m recovery."
             )
             FocusTimerController.emitEvent(
                 "Focus block complete! Switch to Break / Blind Recall.",
@@ -266,7 +292,7 @@ class FocusTimerService : Service() {
             )
             FocusTimerController.emitWorkSessionCompleted(
                 durationMinutes = completedWorkMinutes,
-                presetLabel = current.preset.phaseLabel
+                presetLabel = current.activeTitle
             )
 
             val restSec = current.preset.restSeconds
@@ -275,7 +301,8 @@ class FocusTimerService : Service() {
                 phase = TimerPhase.REST,
                 secondsLeft = restSec,
                 totalPhaseSeconds = restSec,
-                running = true
+                running = true,
+                endElapsedRealtimeMs = phaseEndRealtimeMs
             )
             FocusTimerController.updateState { nextState }
             FocusTimerPersistence.saveRunning(this, nextState, System.currentTimeMillis() + restSec * 1000L)
@@ -288,13 +315,13 @@ class FocusTimerService : Service() {
             SoundAlertPlayer.playSound(this, selectedSound, vibrate = true, strongVibration = true)
             postCompletionNotification(
                 title = "Aspect Tracker — Session Complete!",
-                body = "${current.preset.phaseLabel} is done. Great discipline!"
+                body = "${current.activeTitle} is done. Great discipline!"
             )
             FocusTimerController.emitEvent("Timer complete! Great session.", accentAmber = false)
             if (current.phase == TimerPhase.WORK) {
                 FocusTimerController.emitWorkSessionCompleted(
                     durationMinutes = completedWorkMinutes,
-                    presetLabel = current.preset.phaseLabel
+                    presetLabel = current.activeTitle
                 )
             }
 
@@ -303,7 +330,9 @@ class FocusTimerService : Service() {
                     phase = TimerPhase.WORK,
                     secondsLeft = it.preset.workSeconds,
                     totalPhaseSeconds = it.preset.workSeconds,
-                    running = false
+                    running = false,
+                    endElapsedRealtimeMs = 0L,
+                    customSessionLabel = null
                 )
             }
             ShieldRuntimeBridge.updateFocusTimerStatus(isWorkRunning = false, label = "")
@@ -332,7 +361,7 @@ class FocusTimerService : Service() {
         AmbientSoundscapePlayer.stop()
         FocusTimerPersistence.clearRunning(this)
         val st = FocusTimerController.state.value
-        val updated = st.copy(running = false)
+        val updated = st.copy(running = false, endElapsedRealtimeMs = 0L)
         FocusTimerController.updateState { updated }
         ShieldRuntimeBridge.updateFocusTimerStatus(isWorkRunning = false, label = "")
         stopForegroundCompat()
@@ -352,7 +381,9 @@ class FocusTimerService : Service() {
                 phase = TimerPhase.WORK,
                 secondsLeft = preset.workSeconds,
                 totalPhaseSeconds = preset.workSeconds,
-                running = false
+                running = false,
+                endElapsedRealtimeMs = 0L,
+                customSessionLabel = null
             )
         }
         ShieldRuntimeBridge.updateFocusTimerStatus(isWorkRunning = false, label = "")
@@ -415,7 +446,7 @@ class FocusTimerService : Service() {
         )
 
         val phaseTitle = if (state.phase == TimerPhase.WORK) {
-            state.preset.phaseLabel
+            state.activeTitle
         } else {
             "Break / Blind Recall"
         }
@@ -539,7 +570,9 @@ class FocusTimerService : Service() {
                     phase = TimerPhase.WORK,
                     secondsLeft = preset.workSeconds,
                     totalPhaseSeconds = preset.workSeconds,
-                    running = false
+                    running = false,
+                    endElapsedRealtimeMs = 0L,
+                    customSessionLabel = null
                 )
             }
             SoundAlertPlayer.stop()
@@ -548,6 +581,61 @@ class FocusTimerService : Service() {
                 putExtra(EXTRA_PRESET_ID, preset.id)
             }
             context.startService(intent)
+        }
+
+        /**
+         * Updates the idle timer duration to a custom 5–180 minute setting from the Radial Focus Dial.
+         * No-ops if a session is actively running so accidental dial touches cannot disrupt live focus.
+         */
+        fun setCustomDurationMinutes(minutes: Int, customLabel: String? = null) {
+            val current = FocusTimerController.state.value
+            if (current.running) return
+            val clampedMin = minutes.coerceIn(5, 180)
+            val totalSec = clampedMin * 60
+            val matchedPreset = TimerPreset.entries.firstOrNull { it.workSeconds == totalSec }
+                ?: current.preset
+            FocusTimerController.updateState {
+                it.copy(
+                    preset = matchedPreset,
+                    phase = TimerPhase.WORK,
+                    secondsLeft = totalSec,
+                    totalPhaseSeconds = totalSec,
+                    running = false,
+                    endElapsedRealtimeMs = 0L,
+                    customSessionLabel = customLabel ?: if (matchedPreset.workSeconds == totalSec) null else "Custom ${clampedMin}m Focus"
+                )
+            }
+        }
+
+        /**
+         * Launches a Focus session immediately for a specific duration and optional Schedule block title.
+         */
+        fun startScheduleFocusSession(
+            context: Context,
+            durationMinutes: Int,
+            sessionTitle: String,
+            eyeRestEnabled: Boolean
+        ) {
+            val clampedMin = durationMinutes.coerceIn(5, 180)
+            val totalSec = clampedMin * 60
+            val matchedPreset = when {
+                clampedMin >= 35 -> TimerPreset.DEEP_FOCUS
+                else -> TimerPreset.BLIND_RECALL
+            }
+            FocusTimerPersistence.clearRunning(context)
+            FocusTimerController.updateState {
+                it.copy(
+                    preset = matchedPreset,
+                    phase = TimerPhase.WORK,
+                    secondsLeft = totalSec,
+                    totalPhaseSeconds = totalSec,
+                    running = false,
+                    eyeRestEnabled = eyeRestEnabled,
+                    endElapsedRealtimeMs = 0L,
+                    customSessionLabel = sessionTitle.take(36)
+                )
+            }
+            startOrResume(context, eyeRestEnabled)
         }
     }
 }

@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.text.TextUtils
@@ -31,13 +32,50 @@ object UsageStatsHelper {
 
     fun canDrawOverlays(context: Context): Boolean = Settings.canDrawOverlays(context)
 
+    fun isVpnConsentGranted(context: Context): Boolean =
+        android.net.VpnService.prepare(context) == null
+
     fun checkPermissions(context: Context): ShieldPermissionStatus {
         return ShieldPermissionStatus(
             overlayEnabled = canDrawOverlays(context),
             accessibilityEnabled = isAccessibilityServiceEnabled(context),
             usageAccessGranted = hasUsageStatsPermission(context),
-            notificationsGranted = hasNotificationPermission(context)
+            notificationsGranted = hasNotificationPermission(context),
+            notificationListenerEnabled = isNotificationListenerEnabled(context),
+            cameraGranted = hasCameraPermission(context),
+            batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
+            vpnConsentGranted = isVpnConsentGranted(context),
+            dnsSafeSearchVpnRunning = AspectAdultDnsVpnService.isRunning.value
         )
+    }
+
+    fun hasCameraPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+    }
+
+    fun isNotificationListenerEnabled(context: Context): Boolean {
+        val expectedComponent = ComponentName(context, AspectNotificationSilencerService::class.java)
+        val enabledListeners = runCatching {
+            Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+        }.getOrNull() ?: return false
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabledListeners)
+        while (splitter.hasNext()) {
+            val comp = ComponentName.unflattenFromString(splitter.next())
+            if (comp != null && comp == expectedComponent) {
+                return true
+            }
+        }
+        return false
     }
 
     fun isAccessibilityServiceEnabled(context: Context): Boolean {
@@ -330,5 +368,104 @@ object UsageStatsHelper {
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(notifId, notification)
+    }
+
+    /**
+     * Analyses recent 5-minute foreground app-switch frequency, recreational bursts,
+     * and late-night activity for the Random AI Check-In & Guardian Engine.
+     */
+    @Suppress("DEPRECATION")
+    fun analyzeRecentBehavior(
+        context: Context,
+        recreationalPackages: Set<String>
+    ): com.example.discipline.RecentBehaviorInsight {
+        val lateNight = com.example.discipline.isLateNightHours()
+        if (!hasUsageStatsPermission(context)) {
+            return com.example.discipline.RecentBehaviorInsight(
+                lateNightActive = lateNight,
+                summaryNote = if (lateNight) "Late-night activity window" else "Check-in ready"
+            )
+        }
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return com.example.discipline.RecentBehaviorInsight(lateNightActive = lateNight)
+
+        val now = System.currentTimeMillis()
+        val events = runCatching { usm.queryEvents(now - 5L * 60_000L, now) }.getOrNull()
+            ?: return com.example.discipline.RecentBehaviorInsight(lateNightActive = lateNight)
+
+        val resumeTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setOf(UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.MOVE_TO_FOREGROUND)
+        } else {
+            setOf(UsageEvents.Event.MOVE_TO_FOREGROUND)
+        }
+        val event = UsageEvents.Event()
+        var lastPkg = ""
+        var switches = 0
+        var latestPkg = ""
+        var recSwitches = 0
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.eventType in resumeTypes && !event.packageName.isNullOrBlank()) {
+                val p = event.packageName
+                if (p != context.packageName && p != "com.android.systemui") {
+                    if (p != lastPkg) {
+                        switches++
+                        lastPkg = p
+                        if (p in recreationalPackages || p in com.example.discipline.KNOWN_RECREATIONAL_PACKAGES) {
+                            recSwitches++
+                        }
+                    }
+                    latestPkg = p
+                }
+            }
+        }
+        val topLabel = if (latestPkg.isNotBlank()) resolveAppLabel(context, latestPkg) else ""
+        val burst = switches >= 4 || recSwitches >= 2
+        val note = when {
+            switches >= 5 -> "Rapid switching ($switches apps in 5m)"
+            recSwitches >= 2 -> "Frequent social/gaming switches"
+            lateNight -> "Late-night phone usage"
+            topLabel.isNotBlank() -> "Active in $topLabel"
+            else -> "Steady screen check"
+        }
+        return com.example.discipline.RecentBehaviorInsight(
+            switchesLast5Min = switches,
+            topRecentPackage = latestPkg,
+            topRecentLabel = topLabel,
+            recreationalBurstDetected = burst,
+            lateNightActive = lateNight,
+            summaryNote = note
+        )
+    }
+
+    /**
+     * Classifies today's UsageStats foreground minutes into Productive, Recreational, and Neutral buckets.
+     */
+    fun computeScreenTimeBreakdown(
+        context: Context,
+        productivePackages: Set<String>,
+        guardedPackages: Set<String>
+    ): com.example.discipline.ScreenTimeBreakdown {
+        val usageMap = queryTodayUsageMinutesByPackage(context)
+        var total = 0
+        var prod = 0
+        var rec = 0
+        var neutral = 0
+        for ((pkg, min) in usageMap) {
+            if (pkg == context.packageName || pkg.startsWith("com.android.systemui")) continue
+            total += min
+            when {
+                pkg in productivePackages || pkg in com.example.discipline.DEFAULT_PRODUCTIVE_APP_PACKAGES -> prod += min
+                pkg in guardedPackages || pkg in com.example.discipline.KNOWN_RECREATIONAL_PACKAGES -> rec += min
+                else -> neutral += min
+            }
+        }
+        return com.example.discipline.ScreenTimeBreakdown(
+            totalMinutes = total,
+            productiveMinutes = prod,
+            recreationalMinutes = rec,
+            neutralMinutes = neutral,
+            lateNightMinutes = if (com.example.discipline.isLateNightHours()) rec else 0
+        )
     }
 }

@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.VpnService
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,15 +37,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -59,9 +62,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,26 +86,37 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.ai.StudentLiveContext
 import com.example.ai.StudyCoachViewModel
+import com.example.alarm.AlarmViewModel
+import com.example.alarm.RiseAlarm
 import com.example.data.AppTab
 import com.example.data.AspectTrackerRepository
 import com.example.data.DevicePreferencesRepository
 import com.example.data.SavedFlashcard
 import com.example.data.TimerPreset
+import com.example.data.isLowDopamineWindowNow
+import com.example.data.isPreSleepMemoryLockWindow
+import com.example.data.parseMinutes
 import com.example.firebase.authStateFlow
 import com.example.firebase.signOutUser
 import com.example.reminders.DailyReminderScheduler
+import com.example.shield.CustomBlockingSchedule
 import com.example.shield.PauseOverlayController
 import com.example.shield.ShieldRuntimeBridge
 import com.example.shield.ShieldSubTab
 import com.example.timer.FocusTimerController
 import com.example.timer.FocusTimerService
+import com.example.timer.PhoneDownSensorMonitor
 import com.example.timer.SoundAlertPlayer
 import com.example.timer.TimerPhase
 import java.util.UUID
@@ -136,6 +153,7 @@ fun AspectTrackerRoot(
             AuthenticatedAspectTracker(
                 currentUserId = user.uid,
                 userDisplayName = user.displayName ?: user.email ?: "Account",
+                userEmail = user.email ?: "",
                 pendingNavTarget = pendingNavTarget,
                 onNavTargetConsumed = onNavTargetConsumed
             )
@@ -147,6 +165,7 @@ fun AspectTrackerRoot(
 private fun AuthenticatedAspectTracker(
     currentUserId: String,
     userDisplayName: String,
+    userEmail: String = "",
     pendingNavTarget: String? = null,
     onNavTargetConsumed: () -> Unit = {}
 ) {
@@ -174,11 +193,40 @@ private fun AuthenticatedAspectTracker(
     )
 
     val coachViewModel: StudyCoachViewModel = viewModel(key = "coach_$currentUserId")
-    val coachState by coachViewModel.uiState.collectAsStateWithLifecycle()
+    val coachChatMessages by coachViewModel.chatMessages.collectAsStateWithLifecycle()
+    val coachChatSending by coachViewModel.chatSending.collectAsStateWithLifecycle()
+    val coachChatError by coachViewModel.chatError.collectAsStateWithLifecycle()
+    val coachDeepReasoning by coachViewModel.deepReasoningEnabled.collectAsStateWithLifecycle()
     val flashcardState by coachViewModel.flashcardState.collectAsStateWithLifecycle()
     val rescheduleState by coachViewModel.rescheduleState.collectAsStateWithLifecycle()
+    val habitRebalanceState by coachViewModel.habitRebalanceState.collectAsStateWithLifecycle()
     val mistakeScanState by coachViewModel.mistakeScanState.collectAsStateWithLifecycle()
     val vivaState by coachViewModel.vivaState.collectAsStateWithLifecycle()
+    val topperAuditState by coachViewModel.topperAuditState.collectAsStateWithLifecycle()
+    val feynmanState by coachViewModel.feynmanState.collectAsStateWithLifecycle()
+    val feynmanTurns by coachViewModel.feynmanTurns.collectAsStateWithLifecycle()
+    val feynmanClarityScore by coachViewModel.feynmanClarityScore.collectAsStateWithLifecycle()
+    val feynmanMastered by coachViewModel.feynmanMastered.collectAsStateWithLifecycle()
+    val handwritingState by coachViewModel.handwritingState.collectAsStateWithLifecycle()
+    val guardianAuditState by coachViewModel.guardianAuditState.collectAsStateWithLifecycle()
+    val morningBriefingState by coachViewModel.morningBriefingState.collectAsStateWithLifecycle()
+
+    val alarmViewModel: AlarmViewModel = viewModel(
+        key = "alarm_local",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                AlarmViewModel(appContext = app)
+            }
+        }
+    )
+    val alarms by alarmViewModel.alarms.collectAsStateWithLifecycle()
+    val sleepGoal by alarmViewModel.sleepGoal.collectAsStateWithLifecycle()
+    val wakeStats by alarmViewModel.wakeStats.collectAsStateWithLifecycle()
+    val sleepAudioState by alarmViewModel.sleepAudioState.collectAsStateWithLifecycle()
+    val exactAlarmAllowed by alarmViewModel.exactAlarmAllowed.collectAsStateWithLifecycle()
 
     val shieldViewModel: ShieldViewModel = viewModel(
         key = "shield_local",
@@ -197,6 +245,13 @@ private fun AuthenticatedAspectTracker(
     val lectureGuardState by shieldViewModel.lectureGuardState.collectAsStateWithLifecycle()
     val installedApps by shieldViewModel.installedApps.collectAsStateWithLifecycle()
     val usageSummaries by shieldViewModel.usageSummaries.collectAsStateWithLifecycle()
+    val disciplineConfig by shieldViewModel.disciplineConfig.collectAsStateWithLifecycle()
+    val disciplineProgress by shieldViewModel.disciplineProgress.collectAsStateWithLifecycle()
+    val timeWasteState by shieldViewModel.timeWasteState.collectAsStateWithLifecycle()
+    val dnsVpnRunning by shieldViewModel.dnsVpnRunning.collectAsStateWithLifecycle()
+    val screenTimeBreakdown by shieldViewModel.screenTimeBreakdown.collectAsStateWithLifecycle()
+    val recentBehaviorInsight by shieldViewModel.recentBehaviorInsight.collectAsStateWithLifecycle()
+    val pendingDisciplinePrompt by com.example.discipline.DisciplineRuntimeBus.pendingPrompt.collectAsStateWithLifecycle()
 
     val cloudState by viewModel.cloudState.collectAsStateWithLifecycle()
     val devicePrefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -205,6 +260,8 @@ private fun AuthenticatedAspectTracker(
     val dailyReflections by viewModel.dailyReflections.collectAsStateWithLifecycle()
     val syllabusChapters by viewModel.syllabusChapters.collectAsStateWithLifecycle()
     val mistakeCards by viewModel.mistakeCards.collectAsStateWithLifecycle()
+    val uniqueUpgrades by viewModel.uniqueUpgrades.collectAsStateWithLifecycle()
+    val phoneDownState by PhoneDownSensorMonitor.state.collectAsStateWithLifecycle()
     val clockTick by viewModel.clockTick.collectAsStateWithLifecycle()
     val timerState by FocusTimerController.state.collectAsStateWithLifecycle()
 
@@ -214,6 +271,8 @@ private fun AuthenticatedAspectTracker(
     var showCountdownDialog by remember { mutableStateOf(false) }
     var showCoachSheet by remember { mutableStateOf(false) }
     var showAiRescheduler by remember { mutableStateOf(false) }
+    var showHabitRebalancer by remember { mutableStateOf(false) }
+    var showMasterOffDialog by remember { mutableStateOf(false) }
     var showStampBook by remember { mutableStateOf(false) }
     var showSnapStampDialog by remember { mutableStateOf(false) }
     var showEveningReflectionDialog by remember { mutableStateOf(false) }
@@ -222,17 +281,61 @@ private fun AuthenticatedAspectTracker(
     var showVoiceVivaSheet by remember { mutableStateOf(false) }
     var showBoardExamSimulator by remember { mutableStateOf(false) }
     var showWeeklyWrapStory by remember { mutableStateOf(false) }
+    var showTopperGrader by remember { mutableStateOf(false) }
+    var showFeynmanSheet by remember { mutableStateOf(false) }
+    var showDiagramLabeller by remember { mutableStateOf(false) }
+    var showMemoryLockDialog by remember { mutableStateOf(false) }
+    var showSubjectPassports by remember { mutableStateOf(false) }
+    var showDisciplineDashboard by remember { mutableStateOf(false) }
+    var disciplineDashboardInitialTab by remember { mutableStateOf(DisciplineHubSubTab.OVERVIEW) }
+    var showCheckInDialog by remember { mutableStateOf(false) }
+    var showUrgeResetSheet by remember { mutableStateOf(false) }
+    var showAlarmEditor by remember { mutableStateOf(false) }
+    var editingAlarm by remember { mutableStateOf<RiseAlarm?>(null) }
     var pendingStampMinutes by remember { mutableStateOf<Int?>(null) }
     var pendingStampSessionLabel by remember { mutableStateOf<String?>(null) }
     var pendingStampSubject by remember { mutableStateOf<String?>(null) }
     var pendingStampChapter by remember { mutableStateOf<String?>(null) }
-    var showAccountMenu by remember { mutableStateOf(false) }
+    var pendingStampGoldenSeal by remember { mutableStateOf(false) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
+    var settingsScrollToPermissions by remember { mutableStateOf(false) }
     var activeToast by remember { mutableStateOf<UiToast?>(null) }
+    var focusCompletionBurstCount by remember { mutableIntStateOf(0) }
+    var liveTimerPillCollapsed by remember { mutableStateOf(false) }
+    val deskTiltProvider = rememberLifecycleDeskTiltProvider()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                alarmViewModel.refreshExactAlarmPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    fun openSettings(scrollToPermissions: Boolean = false) {
+        shieldViewModel.refreshSystemState()
+        settingsScrollToPermissions = scrollToPermissions
+        showSettingsScreen = true
+    }
 
     fun handleDetourTarget(target: String) {
         when (target) {
             "SCHEDULE" -> selectedTab = AppTab.SCHEDULE
+            "ALARM" -> selectedTab = AppTab.ALARM
             "STREAK" -> selectedTab = AppTab.STREAK
+            "DASHBOARD", com.example.discipline.DisciplineRuntimeBus.PROMPT_DASHBOARD -> {
+                disciplineDashboardInitialTab = DisciplineHubSubTab.OVERVIEW
+                showDisciplineDashboard = true
+            }
+            com.example.discipline.DisciplineRuntimeBus.PROMPT_CHECK_IN -> {
+                showCheckInDialog = true
+            }
+            com.example.discipline.DisciplineRuntimeBus.PROMPT_URGE_RESET -> {
+                showUrgeResetSheet = true
+            }
             com.example.widget.AspectScheduleWidgetProvider.NAV_START_FOCUS_NOW -> {
                 selectedTab = AppTab.TIMER
                 if (!FocusTimerController.state.value.running) {
@@ -256,6 +359,33 @@ private fun AuthenticatedAspectTracker(
         if (!target.isNullOrBlank()) {
             handleDetourTarget(target)
             onNavTargetConsumed()
+        }
+    }
+
+    LaunchedEffect(pendingDisciplinePrompt) {
+        val prompt = pendingDisciplinePrompt
+        if (!prompt.isNullOrBlank()) {
+            handleDetourTarget(prompt)
+            com.example.discipline.DisciplineRuntimeBus.consumePrompt()
+        }
+    }
+
+    val vpnConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (VpnService.prepare(context) == null) {
+            shieldViewModel.startDnsSafeSearchVpn()
+        } else {
+            viewModel.emitToast("VPN permission cancelled — SafeSearch DNS not started.", accentAmber = true)
+        }
+    }
+
+    fun requestAndStartDnsVpn() {
+        val prepareIntent = VpnService.prepare(context)
+        if (prepareIntent != null) {
+            vpnConsentLauncher.launch(prepareIntent)
+        } else {
+            shieldViewModel.startDnsSafeSearchVpn()
         }
     }
 
@@ -312,17 +442,50 @@ private fun AuthenticatedAspectTracker(
     }
 
     LaunchedEffect(Unit) {
+        alarmViewModel.toasts.collect { toast ->
+            activeToast = toast
+            delay(3600L)
+            if (activeToast == toast) activeToast = null
+        }
+    }
+
+    LaunchedEffect(Unit) {
         FocusTimerController.completedWorkSessions.collect { session ->
+            focusCompletionBurstCount++
             pendingStampMinutes = session.durationMinutes
             pendingStampSessionLabel = session.presetLabel
+            pendingStampGoldenSeal = PhoneDownSensorMonitor.consumeGoldenSealEarned()
             showSnapStampDialog = true
         }
     }
 
-    LaunchedEffect(timerState.running, timerState.phase, timerState.preset) {
+    DisposableEffect(timerState.running, timerState.phase, uniqueUpgrades.phoneDownDeskModeEnabled) {
+        if (timerState.running && timerState.phase == TimerPhase.WORK && uniqueUpgrades.phoneDownDeskModeEnabled) {
+            PhoneDownSensorMonitor.startMonitoring(context) {
+                SoundAlertPlayer.playSound(context, devicePrefs.activeSound(), vibrate = true)
+                viewModel.emitToast(
+                    "Phone lifted! Golden 2x Seal paused — flip face-down to resume.",
+                    accentAmber = true
+                )
+            }
+        } else {
+            PhoneDownSensorMonitor.stopMonitoring()
+        }
+        onDispose {
+            PhoneDownSensorMonitor.stopMonitoring()
+        }
+    }
+
+    LaunchedEffect(timerState.running) {
+        if (timerState.running) {
+            liveTimerPillCollapsed = false
+        }
+    }
+
+    LaunchedEffect(timerState.running, timerState.phase, timerState.preset, timerState.customSessionLabel) {
         ShieldRuntimeBridge.updateFocusTimerStatus(
             isWorkRunning = timerState.running && timerState.phase == TimerPhase.WORK,
-            label = timerState.preset.phaseLabel
+            label = timerState.activeTitle
         )
     }
 
@@ -331,6 +494,17 @@ private fun AuthenticatedAspectTracker(
         else -> true
     }
 
+    val isBedtimeDimmerNow = uniqueUpgrades.lowDopamineDimmerEnabled && isLowDopamineWindowNow(clockTick)
+    val backdropMode = when {
+        isBedtimeDimmerNow -> DeskBackdropMode.BEDTIME_DIMMER
+        timerState.running && timerState.phase == TimerPhase.WORK &&
+            (timerState.totalPhaseSeconds >= 45 * 60 || timerState.preset == TimerPreset.DEEP_FOCUS) ->
+            DeskBackdropMode.DEEP_STUDY
+        timerState.running -> DeskBackdropMode.FOCUS
+        else -> DeskBackdropMode.IDLE
+    }
+
+    CompositionLocalProvider(LocalDeskTiltProvider provides deskTiltProvider) {
     AspectTrackerTheme(
         darkTheme = isDarkTheme,
         themePreset = devicePrefs.activeTheme(),
@@ -345,6 +519,14 @@ private fun AuthenticatedAspectTracker(
                 customWallpaper = devicePrefs.activeCustomWallpaper(),
                 scrimAlpha = devicePrefs.wallpaperScrimAlpha,
                 isDark = isDarkTheme
+            )
+
+            LivingDeskBackdrop(
+                mode = backdropMode,
+                isDarkTheme = isDarkTheme,
+                enabled = devicePrefs.livingBackdropEnabled && !shieldConfig.masterAppDisabled,
+                primaryAccent = extras.cyanAccent,
+                amberAccent = extras.amberAccent
             )
 
             when (val state = cloudState) {
@@ -420,6 +602,113 @@ private fun AuthenticatedAspectTracker(
                         )
                     }
 
+                    val effectiveDisplayName = devicePrefs.profileDisplayName.ifBlank { userDisplayName }
+                    val todayIsoKey = remember(clockTick) { com.example.data.todayIsoDate() }
+                    val habitsDoneToday = devicePrefs.completedHabitsCount(todayIsoKey)
+                    val habitsTotalToday = devicePrefs.totalHabitsCount()
+                    val activeCustomPreset = devicePrefs.activeCustomDayPreset()
+                    val dueMistakesCount = remember(mistakeCards, clockTick) {
+                        mistakeCards.count { it.isDueForReview() }
+                    }
+                    val liveContext = remember(
+                        effectiveDisplayName,
+                        devicePrefs.profileExamTarget,
+                        devicePrefs.customHabits,
+                        activeCustomPreset,
+                        tracker,
+                        bundle.daysToTarget,
+                        bundle.activeBlocks,
+                        nowBanner,
+                        syllabusChapters,
+                        dueMistakesCount,
+                        todayIsoKey
+                    ) {
+                        StudentLiveContext(
+                            studentName = effectiveDisplayName,
+                            examTarget = devicePrefs.profileExamTarget.ifBlank { tracker.countdownTitle },
+                            daysToTarget = bundle.daysToTarget,
+                            dayMode = tracker.dayMode,
+                            customPresetLabel = if (tracker.dayMode == "custom") activeCustomPreset.label else "",
+                            activeBlockSummary = "${nowBanner.activeTitle} (${nowBanner.timeRangeText}, ${nowBanner.remainingLabel} left)",
+                            todayScheduleSummary = bundle.activeBlocks.take(10).joinToString(" | ") {
+                                "${it.startTime}-${it.endTime} ${it.title}"
+                            },
+                            streakCount = tracker.streakCount,
+                            habitsDone = habitsDoneToday,
+                            habitsTotal = habitsTotalToday,
+                            habitLabels = devicePrefs.customHabits.map { h ->
+                                "${if (h.isDoneToday(todayIsoKey)) "[x]" else "[ ]"} ${h.label}"
+                            },
+                            topTargets = listOf(tracker.top1, tracker.top2, tracker.top3).filter { it.isNotBlank() },
+                            weakChapters = syllabusChapters
+                                .filter { it.mastery.level == 0 }
+                                .take(5)
+                                .map { "${it.subject}: ${it.title}" },
+                            dueMistakesCount = dueMistakesCount
+                        )
+                    }
+
+                    if (showSettingsScreen) {
+                        SettingsScreen(
+                            devicePrefs = devicePrefs,
+                            shieldConfig = shieldConfig,
+                            lowDopamineDimmerEnabled = uniqueUpgrades.lowDopamineDimmerEnabled,
+                            permissions = shieldPermissions,
+                            accountDisplayName = userDisplayName,
+                            accountEmail = userEmail,
+                            scrollToPermissions = settingsScrollToPermissions,
+                            onScrollToPermissionsConsumed = { settingsScrollToPermissions = false },
+                            onBack = { showSettingsScreen = false },
+                            onRefreshPermissions = { shieldViewModel.refreshSystemState() },
+                            onSaveProfile = { name, bio, target ->
+                                viewModel.saveUserProfile(name, bio, target)
+                            },
+                            onPickProfileAvatar = { uri -> viewModel.saveProfileAvatar(uri) },
+                            onRemoveProfileAvatar = { viewModel.removeProfileAvatar() },
+                            onOpenAppearanceStudio = { showAppearanceSheet = true },
+                            onToggleLivingBackdrop = { enabled ->
+                                viewModel.toggleLivingBackdrop(enabled)
+                            },
+                            onToggleKeepAlive = { enabled ->
+                                if (enabled) requestNotificationPermissionIfNeeded()
+                                viewModel.toggleKeepAlive(enabled)
+                            },
+                            onToggleAutoStartOnBoot = { enabled ->
+                                viewModel.toggleAutoStartOnBoot(enabled)
+                            },
+                            onToggleScheduleTransitionAlerts = { enabled ->
+                                if (enabled) requestNotificationPermissionIfNeeded()
+                                viewModel.toggleScheduleTransitionAlerts(enabled)
+                            },
+                            onTestScheduleTransitionAlert = {
+                                requestNotificationPermissionIfNeeded()
+                                viewModel.testScheduleTransitionAlert()
+                            },
+                            onSetAutoBlockWithStudyAndTimer = { shieldViewModel.setAutoBlockWithStudyAndTimer(it) },
+                            onSetStrictStudyLock = { shieldViewModel.setStrictStudyLockEnabled(it) },
+                            onSetShortsAllBlocked = { enabled ->
+                                shieldViewModel.setShortsBlocking(enabled, enabled, enabled, enabled)
+                            },
+                            onSetBedtimeLock = { shieldViewModel.setBedtimeLockEnabled(it) },
+                            onToggleLowDopamineDimmer = { viewModel.setLowDopamineDimmerEnabled(it) },
+                            onSetSettingsTamperGuard = { shieldViewModel.setSettingsTamperGuardEnabled(it) },
+                            onSetSplitScreenGuard = { shieldViewModel.setSplitScreenGuardEnabled(it) },
+                            onSetSilenceNotifications = { shieldViewModel.setSilenceNotificationsDuringFocus(it) },
+                            onEnablePermanentAdultBlock = { shieldViewModel.enablePermanentAdultBlock() },
+                            onRequestTurnOffAll = { showMasterOffDialog = true },
+                            onTurnBackOnAll = { shieldViewModel.enableAllFeatures() },
+                            onOpenKhuseeHub = {
+                                showSettingsScreen = false
+                                selectedTab = AppTab.SHIELD
+                            },
+                            onSignOut = {
+                                showSettingsScreen = false
+                                FocusTimerService.pause(context)
+                                SoundAlertPlayer.stop()
+                                signOutUser(credentialManager, scope)
+                            }
+                        )
+                    } else {
                     Scaffold(
                         containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -429,29 +718,23 @@ private fun AuthenticatedAspectTracker(
                                 daysToTarget = bundle.daysToTarget,
                                 countdownTitle = tracker.countdownTitle,
                                 dayMode = tracker.dayMode,
-                                userDisplayName = userDisplayName,
-                                showAccountMenu = showAccountMenu,
-                                onToggleAccountMenu = { showAccountMenu = it },
+                                profileDisplayName = effectiveDisplayName,
+                                avatarVersionMs = devicePrefs.profileAvatarUpdatedAtMs,
+                                streakCount = tracker.streakCount,
+                                completedHabitsToday = habitsDoneToday,
+                                totalHabitsToday = habitsTotalToday,
+                                clockTickMs = clockTick,
+                                focusBurstTrigger = focusCompletionBurstCount,
+                                onOpenStreakTab = { selectedTab = AppTab.STREAK },
                                 onCountdownClick = { showCountdownDialog = true },
                                 onToggleDayMode = { viewModel.toggleDayMode() },
                                 onOpenCoach = { showCoachSheet = true },
-                                onOpenAppearance = { showAppearanceSheet = true },
-                                onSignOut = {
-                                    showAccountMenu = false
-                                    FocusTimerService.pause(context)
-                                    SoundAlertPlayer.stop()
-                                    signOutUser(credentialManager, scope)
-                                }
-                            )
-                        },
-                        bottomBar = {
-                            AspectBottomBar(
-                                selectedTab = selectedTab,
-                                onSelectTab = { selectedTab = it }
+                                onOpenSettings = { openSettings(scrollToPermissions = false) }
                             )
                         }
                     ) { innerPadding ->
                         val scrollState = rememberScrollState()
+                        val bottomDockClearanceDp = if (timerState.running && !liveTimerPillCollapsed) 168.dp else 108.dp
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -466,6 +749,13 @@ private fun AuthenticatedAspectTracker(
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
+                                if (shieldConfig.masterAppDisabled) {
+                                    MasterAppPausedBanner(
+                                        reason = shieldConfig.masterOffReason,
+                                        onTurnBackOn = { shieldViewModel.enableAllFeatures() }
+                                    )
+                                }
+
                                 LiveNowBanner(
                                     banner = nowBanner,
                                     onPanicLock = {
@@ -475,7 +765,22 @@ private fun AuthenticatedAspectTracker(
                                     }
                                 )
 
-                                val todayIsoKey = remember(clockTick) { com.example.data.todayIsoDate() }
+                                DisciplinePulseStripCard(
+                                    progress = disciplineProgress,
+                                    timeWasteState = timeWasteState,
+                                    dnsVpnRunning = dnsVpnRunning || shieldPermissions.dnsSafeSearchVpnRunning,
+                                    protectionAlert = disciplineProgress.protectionServiceStoppedAlert || !shieldPermissions.accessibilityEnabled,
+                                    onOpenDashboard = { subTab ->
+                                        disciplineDashboardInitialTab = subTab
+                                        showDisciplineDashboard = true
+                                    },
+                                    onOpenCheckIn = {
+                                        requestNotificationPermissionIfNeeded()
+                                        shieldViewModel.triggerSampleCheckInNotification()
+                                    },
+                                    onOpenUrgeReset = { showUrgeResetSheet = true }
+                                )
+
                                 val hasTodayReflection = dailyReflections.containsKey(todayIsoKey)
                                 val showPreBedtimePrompt = remember(clockTick, hasTodayReflection) {
                                     if (hasTodayReflection) {
@@ -493,14 +798,78 @@ private fun AuthenticatedAspectTracker(
                                     )
                                 }
 
+                                val showPreSleepMemoryBanner = remember(clockTick) {
+                                    isPreSleepMemoryLockWindow(clockTick)
+                                }
+                                if (showPreSleepMemoryBanner) {
+                                    Surface(
+                                        onClick = { showMemoryLockDialog = true },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = extras.amberAccent.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, extras.amberAccent.copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("pre_sleep_memory_lock_banner")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.NightsStay,
+                                                contentDescription = null,
+                                                tint = extras.amberAccent,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "10:45 PM • 2-Min Memory Lock Ready",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = extras.amberAccent,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "Ultra-dim 5-card review of today's formulas & mistakes before sleep",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = extras.mutedText
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 when (selectedTab) {
                                     AppTab.SCHEDULE -> {
+                                        MorningEnergyMatcherCard(
+                                            selectedEnergy = uniqueUpgrades.todayEnergyLevel(todayIsoKey),
+                                            onSelectEnergy = { viewModel.setTodayEnergyLevel(it) }
+                                        )
                                         ScheduleTab(
                                             blocks = bundle.activeBlocks,
                                             activeBlockId = nowBanner.activeBlockId,
+                                            activeBlockProgress = nowBanner.activeBlockProgress,
+                                            activeBlockRemainingMinutes = nowBanner.activeBlockRemainingMinutes,
                                             dayMode = tracker.dayMode,
+                                            activeCustomPreset = activeCustomPreset,
+                                            isTimerRunning = timerState.running,
+                                            onSelectDayMode = { viewModel.selectDayMode(it) },
+                                            onSelectCustomDayPreset = { viewModel.applyCustomDayPreset(it) },
                                             onLaunchTimer = { preset ->
                                                 FocusTimerService.reset(context, preset)
+                                                selectedTab = AppTab.TIMER
+                                            },
+                                            onSwipeStartFocus = { block ->
+                                                requestNotificationPermissionIfNeeded()
+                                                val diffMin = parseMinutes(block.endTime) - parseMinutes(block.startTime)
+                                                val mins = if (diffMin <= 0) 50 else diffMin.coerceIn(5, 180)
+                                                FocusTimerService.startScheduleFocusSession(
+                                                    context = context,
+                                                    durationMinutes = mins,
+                                                    sessionTitle = block.title,
+                                                    eyeRestEnabled = tracker.eyeRestEnabled
+                                                )
+                                                liveTimerPillCollapsed = false
                                                 selectedTab = AppTab.TIMER
                                             },
                                             onSaveBlock = { id, start, end, title, type ->
@@ -523,6 +892,9 @@ private fun AuthenticatedAspectTracker(
                                             onSelectPreset = { preset ->
                                                 FocusTimerService.reset(context, preset)
                                             },
+                                            onSetCustomDurationMinutes = { mins ->
+                                                FocusTimerService.setCustomDurationMinutes(mins)
+                                            },
                                             onStartOrPause = {
                                                 requestNotificationPermissionIfNeeded()
                                                 if (timerState.running) {
@@ -535,6 +907,7 @@ private fun AuthenticatedAspectTracker(
                                                 }
                                             },
                                             onReset = {
+                                                PhoneDownSensorMonitor.resetSessionBonus()
                                                 FocusTimerService.reset(context, timerState.preset)
                                             },
                                             onToggleEyeRest = {
@@ -586,6 +959,9 @@ private fun AuthenticatedAspectTracker(
                                             onSelectAmbientSoundscape = { scapeId ->
                                                 viewModel.selectAmbientSoundscape(scapeId)
                                             },
+                                            onChangeAmbientVolume = { vol ->
+                                                viewModel.setAmbientVolume(vol)
+                                            },
                                             onTestSoundAlert = {
                                                 requestNotificationPermissionIfNeeded()
                                                 SoundAlertPlayer.playSound(context, devicePrefs.activeSound())
@@ -603,6 +979,7 @@ private fun AuthenticatedAspectTracker(
                                                 pendingStampSessionLabel = null
                                                 pendingStampSubject = null
                                                 pendingStampChapter = null
+                                                pendingStampGoldenSeal = false
                                                 showSnapStampDialog = true
                                             },
                                             onOpenStampBook = { showStampBook = true },
@@ -611,7 +988,61 @@ private fun AuthenticatedAspectTracker(
                                                 requestNotificationPermissionIfNeeded()
                                                 shieldViewModel.triggerPanicLock30m()
                                             },
-                                            onOpenBoardSimulator = { showBoardExamSimulator = true }
+                                            onOpenBoardSimulator = { showBoardExamSimulator = true },
+                                            phoneDownDeskModeEnabled = uniqueUpgrades.phoneDownDeskModeEnabled,
+                                            phoneDownState = phoneDownState,
+                                            onTogglePhoneDownDeskMode = { enabled ->
+                                                viewModel.setPhoneDownDeskModeEnabled(enabled)
+                                            }
+                                        )
+                                    }
+
+                                    AppTab.ALARM -> {
+                                        AlarmTab(
+                                            alarms = alarms,
+                                            sleepGoal = sleepGoal,
+                                            wakeStats = wakeStats,
+                                            sleepAudioState = sleepAudioState,
+                                            exactAlarmAllowed = exactAlarmAllowed,
+                                            clockTickMs = clockTick,
+                                            morningBriefingState = morningBriefingState,
+                                            onCreateAlarm = {
+                                                requestNotificationPermissionIfNeeded()
+                                                editingAlarm = null
+                                                showAlarmEditor = true
+                                            },
+                                            onEditAlarm = { alarm ->
+                                                editingAlarm = alarm
+                                                showAlarmEditor = true
+                                            },
+                                            onToggleAlarm = { id, enabled ->
+                                                if (enabled) requestNotificationPermissionIfNeeded()
+                                                alarmViewModel.toggleAlarm(id, enabled)
+                                            },
+                                            onDeleteAlarm = { id ->
+                                                alarmViewModel.deleteAlarm(id)
+                                            },
+                                            onTestMission = { alarm ->
+                                                requestNotificationPermissionIfNeeded()
+                                                alarmViewModel.testAlarmMission(alarm)
+                                            },
+                                            onQuickPowerNap = {
+                                                requestNotificationPermissionIfNeeded()
+                                                alarmViewModel.scheduleQuickPowerNap(20)
+                                            },
+                                            onUpdateSleepGoal = { goal, showToast, msg ->
+                                                if (goal.bedtimeReminderEnabled) requestNotificationPermissionIfNeeded()
+                                                alarmViewModel.updateSleepGoal(goal, showToast, msg)
+                                            },
+                                            onStartSleepSound = { trackId, mins ->
+                                                alarmViewModel.startSleepSound(trackId, mins)
+                                            },
+                                            onStopSleepSound = {
+                                                alarmViewModel.stopSleepSound()
+                                            },
+                                            onGenerateMorningBriefing = {
+                                                coachViewModel.generateMorningBriefing(liveContext, wakeStats)
+                                            }
                                         )
                                     }
 
@@ -623,11 +1054,8 @@ private fun AuthenticatedAspectTracker(
                                             installedApps = installedApps,
                                             usageSummaries = usageSummaries,
                                             onRefreshSystemState = { shieldViewModel.refreshSystemState() },
-                                            onRequestNotifications = {
-                                                requestNotificationPermissionIfNeeded()
-                                                shieldViewModel.refreshSystemState()
-                                            },
-                                            goalBadgeText = "${tracker.countdownTitle} in ${bundle.daysToTarget}d • Streak ${tracker.streakCount}d (${tracker.completedHabitCount()}/6)",
+                                            onOpenSettingsPermissions = { openSettings(scrollToPermissions = true) },
+                                            goalBadgeText = "${tracker.countdownTitle} in ${bundle.daysToTarget}d • Streak ${tracker.streakCount}d ($habitsDoneToday/$habitsTotalToday)",
                                             savedFlashcards = devicePrefs.savedFlashcards,
                                             onSetPauseEnabled = { shieldViewModel.setPauseEnabled(it) },
                                             onSetPauseDuration = { shieldViewModel.setPauseDuration(it) },
@@ -668,6 +1096,8 @@ private fun AuthenticatedAspectTracker(
                                             onRemoveBlockedWebsite = { shieldViewModel.removeBlockedWebsite(it) },
                                             onAddBlockedKeyword = { shieldViewModel.addBlockedKeyword(it) },
                                             onRemoveBlockedKeyword = { shieldViewModel.removeBlockedKeyword(it) },
+                                            onEnablePermanentAdultBlock = { shieldViewModel.enablePermanentAdultBlock() },
+                                            onAddPermanentWebBlock = { shieldViewModel.addPermanentWebBlock(it) },
                                             onSaveCustomSchedule = { shieldViewModel.saveCustomSchedule(it) },
                                             onDeleteCustomSchedule = { shieldViewModel.deleteCustomSchedule(it) },
                                             onSetScheduleAlertsEnabled = { shieldViewModel.setScheduleEndingAlertsEnabled(it) },
@@ -685,24 +1115,6 @@ private fun AuthenticatedAspectTracker(
                                             },
                                             onRemoveBookmark = { shieldViewModel.removeBookmark(it) },
                                             onClearLocalHistory = { shieldViewModel.clearLocalHistory() },
-                                            keepAliveEnabled = devicePrefs.keepAliveEnabled,
-                                            autoStartOnBootEnabled = devicePrefs.autoStartOnBootEnabled,
-                                            scheduleTransitionAlertsEnabled = devicePrefs.scheduleTransitionAlertsEnabled,
-                                            onToggleKeepAlive = { enabled ->
-                                                if (enabled) requestNotificationPermissionIfNeeded()
-                                                viewModel.toggleKeepAlive(enabled)
-                                            },
-                                            onToggleAutoStartOnBoot = { enabled ->
-                                                viewModel.toggleAutoStartOnBoot(enabled)
-                                            },
-                                            onToggleScheduleTransitionAlerts = { enabled ->
-                                                if (enabled) requestNotificationPermissionIfNeeded()
-                                                viewModel.toggleScheduleTransitionAlerts(enabled)
-                                            },
-                                            onTestScheduleTransitionAlert = {
-                                                requestNotificationPermissionIfNeeded()
-                                                viewModel.testScheduleTransitionAlert()
-                                            },
                                             strictLockEngaged = shieldConfig.strictStudyLockEnabled &&
                                                 (shieldConfig.isManualFocusActive() || shieldSyncState.isAutoBlockEngaged()),
                                             requestedSubTab = requestedShieldSubTab,
@@ -718,7 +1130,48 @@ private fun AuthenticatedAspectTracker(
                                             onStartYouTubeLectureGuard = { topic ->
                                                 shieldViewModel.startYouTubeLectureGuard(topic, checkInMinutes = 10)
                                             },
-                                            onStopYouTubeLectureGuard = { shieldViewModel.stopYouTubeLectureGuard() }
+                                            onStopYouTubeLectureGuard = { shieldViewModel.stopYouTubeLectureGuard() },
+                                            uniqueUpgrades = uniqueUpgrades,
+                                            onAutoArmDangerZone = { dz ->
+                                                val schedule = CustomBlockingSchedule(
+                                                    id = "dz_${dz.hourOfDay}",
+                                                    name = "Danger Zone Guard (${dz.formattedHourWindow()})",
+                                                    startTime = dz.startHHmm(),
+                                                    endTime = dz.endHHmm(),
+                                                    daysOfWeek = setOf(1, 2, 3, 4, 5, 6, 7),
+                                                    packages = if (dz.topPackageName.isNotBlank()) setOf(dz.topPackageName) else emptySet(),
+                                                    enabled = true
+                                                )
+                                                shieldViewModel.saveCustomSchedule(schedule)
+                                                viewModel.emitToast("Strict Guard armed for ${dz.formattedHourWindow()}!")
+                                            },
+                                            onToggleLowDopamineDimmer = { enabled ->
+                                                viewModel.setLowDopamineDimmerEnabled(enabled)
+                                            },
+                                            onSetWhitelistOnly = { shieldViewModel.setWhitelistOnlyEnabled(it) },
+                                            onSetWhitelistAutoWithFocus = { shieldViewModel.setWhitelistAutoWithFocus(it) },
+                                            onToggleWhitelistedPackage = { shieldViewModel.toggleWhitelistedPackage(it) },
+                                            onSetSettingsTamperGuard = { shieldViewModel.setSettingsTamperGuardEnabled(it) },
+                                            onSetSplitScreenGuard = { shieldViewModel.setSplitScreenGuardEnabled(it) },
+                                            onSetSilenceNotifications = { shieldViewModel.setSilenceNotificationsDuringFocus(it) },
+                                            onClearSilencedDigest = { shieldViewModel.clearSilencedDigest() },
+                                            onRequestTurnOffAll = { showMasterOffDialog = true },
+                                            onTurnBackOnAll = { shieldViewModel.enableAllFeatures() },
+                                            dnsVpnRunning = dnsVpnRunning || shieldPermissions.dnsSafeSearchVpnRunning,
+                                            blockedAdultAttemptsToday = disciplineProgress.blockedAdultAttemptsToday,
+                                            disciplineConfig = disciplineConfig,
+                                            onRequestDnsVpnStart = {
+                                                requestNotificationPermissionIfNeeded()
+                                                requestAndStartDnsVpn()
+                                            },
+                                            onStopDnsVpn = { shieldViewModel.stopDnsSafeSearchVpn() },
+                                            onSaveAccountabilityCall = { enabled, name, phone, autoDial ->
+                                                requestNotificationPermissionIfNeeded()
+                                                shieldViewModel.saveAccountabilityCall(enabled, name, phone, autoDial)
+                                            },
+                                            onTestAccountabilityCall = { phone ->
+                                                shieldViewModel.testAccountabilityCall(phone)
+                                            }
                                         )
                                     }
 
@@ -739,8 +1192,15 @@ private fun AuthenticatedAspectTracker(
                                                 } else {
                                                     "Review my quick recall notes for errors or missing details, and give me 3 short blind-recall questions to test me:\n\n$notes"
                                                 }
-                                                coachViewModel.askCoach(prompt)
+                                                coachViewModel.sendCoachMessage(context, prompt, null, liveContext)
                                                 showCoachSheet = true
+                                            },
+                                            handwritingState = handwritingState,
+                                            onCheckHandwriting = { bitmap ->
+                                                coachViewModel.checkScratchpadHandwriting(bitmap)
+                                            },
+                                            onClearHandwritingCheck = {
+                                                coachViewModel.clearHandwritingCheck()
                                             }
                                         )
                                     }
@@ -763,7 +1223,7 @@ private fun AuthenticatedAspectTracker(
                                                     "CBSE Class 10 Study Challenges solved: ${shieldConfig.weeklyChallengesSolved}, " +
                                                     "Estimated focus time reclaimed: ${minsSaved} minutes. " +
                                                     "Give me a motivating, ultra-specific 3-point study & focus improvement plan for next week."
-                                                coachViewModel.askCoach(prompt)
+                                                coachViewModel.sendCoachMessage(context, prompt, null, liveContext)
                                                 showCoachSheet = true
                                             },
                                             onEditCountdownClick = { showCountdownDialog = true },
@@ -772,8 +1232,25 @@ private fun AuthenticatedAspectTracker(
                                                 viewModel.updateTopTarget(idx, value)
                                             },
                                             onAdjustWater = { viewModel.adjustWater(it) },
-                                            onToggleHabit = { idx, done ->
-                                                viewModel.toggleHabit(idx, done)
+                                            customHabits = devicePrefs.customHabits,
+                                            onToggleCustomHabit = { id, done ->
+                                                viewModel.toggleCustomHabit(id, done)
+                                            },
+                                            onAddCustomHabit = { label, category ->
+                                                viewModel.addCustomHabit(label, category)
+                                            },
+                                            onUpdateCustomHabit = { id, label, category ->
+                                                viewModel.updateCustomHabit(id, label, category)
+                                            },
+                                            onDeleteCustomHabit = { id ->
+                                                viewModel.deleteCustomHabit(id)
+                                            },
+                                            onResetCustomHabits = {
+                                                viewModel.resetCustomHabitsToDefault()
+                                            },
+                                            onOpenAiHabitRebalance = {
+                                                coachViewModel.clearHabitRebalance()
+                                                showHabitRebalancer = true
                                             },
                                             studyStamps = studyStamps,
                                             hasTodayReflection = hasTodayReflection,
@@ -794,14 +1271,51 @@ private fun AuthenticatedAspectTracker(
                                             onOpenSyllabusTracker = { showSyllabusSheet = true },
                                             onOpenMistakeNotebook = { showMistakeNotebookSheet = true },
                                             onOpenVoiceViva = { showVoiceVivaSheet = true },
-                                            onOpenWeeklyWrap = { showWeeklyWrapStory = true }
+                                            onOpenWeeklyWrap = { showWeeklyWrapStory = true },
+                                            phoenixQuest = uniqueUpgrades.phoenixQuest,
+                                            todayStampCount = studyStamps.count { it.dateIso == todayIsoKey },
+                                            onClaimPhoenixComeback = { viewModel.claimPhoenixComeback() },
+                                            onDismissPhoenixComeback = { viewModel.dismissPhoenixComeback() },
+                                            onOpenTopperGrader = { showTopperGrader = true },
+                                            onOpenFeynmanMode = { showFeynmanSheet = true },
+                                            onOpenDiagramLabeller = { showDiagramLabeller = true },
+                                            onOpenMemoryLock = { showMemoryLockDialog = true },
+                                            onOpenSubjectPassports = { showSubjectPassports = true },
+                                            urgeResetsCompleted = disciplineProgress.urgeResetsCompleted,
+                                            onOpenUrgeToolkit = { showUrgeResetSheet = true }
                                         )
                                     }
                                 }
 
-                                Spacer(Modifier.height(12.dp))
+                                Spacer(
+                                    modifier = Modifier
+                                        .navigationBarsPadding()
+                                        .height(bottomDockClearanceDp)
+                                )
+                            }
+
+                            // Floating Collapsible Live Timer Pill + Translucent Focus Capsule Pill Dock
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .widthIn(max = 680.dp)
+                            ) {
+                                CollapsibleLiveTimerPill(
+                                    timerState = timerState,
+                                    collapsed = liveTimerPillCollapsed,
+                                    onToggleCollapsed = { liveTimerPillCollapsed = it },
+                                    onNavigateToTimer = { selectedTab = AppTab.TIMER }
+                                )
+
+                                AspectBottomBar(
+                                    selectedTab = selectedTab,
+                                    onSelectTab = { selectedTab = it }
+                                )
                             }
                         }
+                    }
                     }
 
                     if (showAppearanceSheet) {
@@ -850,14 +1364,20 @@ private fun AuthenticatedAspectTracker(
                         )
                         ScheduleReschedulerDialog(
                             dayMode = tracker.dayMode,
+                            customPresetLabel = if (tracker.dayMode == "custom") activeCustomPreset.label else "",
                             state = rescheduleState,
                             onGenerate = { reason ->
                                 coachViewModel.generateRebalancedSchedule(
                                     dayMode = tracker.dayMode,
                                     currentBlocks = bundle.activeBlocks,
                                     currentTimeHHmm = currentHHmm,
-                                    reason = reason
+                                    reason = reason,
+                                    customPresetLabel = if (tracker.dayMode == "custom") activeCustomPreset.label else "",
+                                    liveContext = liveContext
                                 )
+                            },
+                            onRemoveProposalAt = { index ->
+                                coachViewModel.removeRescheduleProposalAt(index)
                             },
                             onApply = { proposals ->
                                 viewModel.applyRebalancedSchedule(proposals)
@@ -867,6 +1387,29 @@ private fun AuthenticatedAspectTracker(
                             onDismiss = {
                                 coachViewModel.clearReschedule()
                                 showAiRescheduler = false
+                            }
+                        )
+                    }
+
+                    if (showHabitRebalancer) {
+                        HabitRebalancerDialog(
+                            state = habitRebalanceState,
+                            onGenerate = { goalMode, customNote ->
+                                coachViewModel.generateRebalancedHabits(
+                                    currentHabits = devicePrefs.customHabits,
+                                    goalMode = goalMode,
+                                    customNote = customNote,
+                                    liveContext = liveContext
+                                )
+                            },
+                            onApply = { newHabits ->
+                                viewModel.applyRebalancedHabits(newHabits)
+                                coachViewModel.clearHabitRebalance()
+                                showHabitRebalancer = false
+                            },
+                            onDismiss = {
+                                coachViewModel.clearHabitRebalance()
+                                showHabitRebalancer = false
                             }
                         )
                     }
@@ -897,6 +1440,8 @@ private fun AuthenticatedAspectTracker(
                             },
                             onDeleteStamp = { stampId -> viewModel.deleteStudyStamp(stampId) },
                             onOpenWeeklyWrap = { showWeeklyWrapStory = true },
+                            goldenStampIds = uniqueUpgrades.goldenStampIds,
+                            onOpenSubjectPassports = { showSubjectPassports = true },
                             onDismiss = { showStampBook = false }
                         )
                     }
@@ -922,6 +1467,7 @@ private fun AuthenticatedAspectTracker(
                             completedSessionLabel = pendingStampSessionLabel,
                             initialSubject = pendingStampSubject,
                             initialChapterTag = pendingStampChapter,
+                            isGoldenSealEarned = pendingStampGoldenSeal,
                             onSaveStamp = { photoUri, durationMinutes, subject, chapterTag, note, filterId, inkColorId ->
                                 viewModel.saveStudyStamp(
                                     sourceUri = photoUri,
@@ -930,7 +1476,8 @@ private fun AuthenticatedAspectTracker(
                                     chapterTag = chapterTag,
                                     note = note,
                                     photoFilterId = filterId,
-                                    inkColorId = inkColorId
+                                    inkColorId = inkColorId,
+                                    isGoldenSeal = pendingStampGoldenSeal
                                 )
                             },
                             onDismiss = {
@@ -939,6 +1486,7 @@ private fun AuthenticatedAspectTracker(
                                 pendingStampSessionLabel = null
                                 pendingStampSubject = null
                                 pendingStampChapter = null
+                                pendingStampGoldenSeal = false
                             }
                         )
                     }
@@ -1006,7 +1554,7 @@ private fun AuthenticatedAspectTracker(
                             shieldConfig = shieldConfig,
                             tracker = tracker,
                             onAskAiNextWeekGoal = { prompt ->
-                                coachViewModel.askCoach(prompt)
+                                coachViewModel.sendCoachMessage(context, prompt, null, liveContext)
                                 showCoachSheet = true
                             },
                             onDismiss = { showWeeklyWrapStory = false }
@@ -1015,12 +1563,20 @@ private fun AuthenticatedAspectTracker(
 
                     if (showCoachSheet) {
                         StudyCoachSheet(
-                            coachState = coachState,
+                            chatMessages = coachChatMessages,
+                            chatSending = coachChatSending,
+                            chatError = coachChatError,
+                            deepReasoningEnabled = coachDeepReasoning,
+                            liveContext = liveContext,
                             flashcardState = flashcardState,
                             savedFlashcards = devicePrefs.savedFlashcards,
                             tracker = tracker,
                             daysToTarget = bundle.daysToTarget,
-                            onAskPrompt = { coachViewModel.askCoach(it) },
+                            onToggleDeepReasoning = { coachViewModel.setDeepReasoningEnabled(it) },
+                            onSendMessage = { prompt, imageUri ->
+                                coachViewModel.sendCoachMessage(context, prompt, imageUri, liveContext)
+                            },
+                            onClearChat = { coachViewModel.clearChatHistory() },
                             onScanPhoto = { uri ->
                                 coachViewModel.generateFlashcardsFromPhoto(context, uri)
                             },
@@ -1041,10 +1597,191 @@ private fun AuthenticatedAspectTracker(
                             onDismiss = { showCoachSheet = false }
                         )
                     }
+
+                    if (showTopperGrader) {
+                        TopperPresentationGraderSheet(
+                            state = topperAuditState,
+                            onGradePhoto = { uri, subject, marksType ->
+                                coachViewModel.gradeHandwrittenAnswerSheet(context, uri, subject, marksType)
+                            },
+                            onClearResult = { coachViewModel.clearTopperAudit() },
+                            onDismiss = { showTopperGrader = false }
+                        )
+                    }
+
+                    if (showFeynmanSheet) {
+                        FeynmanTeachBackSheet(
+                            turns = feynmanTurns,
+                            clarityScore = feynmanClarityScore,
+                            mastered = feynmanMastered,
+                            state = feynmanState,
+                            onStartTopic = { topic -> coachViewModel.startFeynmanSession(topic) },
+                            onSendExplanation = { topic, explanation ->
+                                coachViewModel.sendFeynmanExplanation(topic, explanation)
+                            },
+                            onReset = { coachViewModel.resetFeynman() },
+                            onDismiss = { showFeynmanSheet = false }
+                        )
+                    }
+
+                    if (showDiagramLabeller) {
+                        NcertDiagramLabellerSheet(
+                            onDismiss = { showDiagramLabeller = false }
+                        )
+                    }
+
+                    if (showMemoryLockDialog) {
+                        PreSleepMemoryLockDialog(
+                            stamps = studyStamps,
+                            mistakeCards = mistakeCards,
+                            savedFlashcards = devicePrefs.savedFlashcards,
+                            onDismiss = { showMemoryLockDialog = false }
+                        )
+                    }
+
+                    if (showSubjectPassports) {
+                        SubjectPassportSheet(
+                            chapters = syllabusChapters,
+                            stamps = studyStamps,
+                            goldenStampIds = uniqueUpgrades.goldenStampIds,
+                            onDismiss = { showSubjectPassports = false }
+                        )
+                    }
+
+                    if (showDisciplineDashboard) {
+                        DisciplineDashboardSheet(
+                            initialSubTab = disciplineDashboardInitialTab,
+                            streakDays = tracker.streakCount,
+                            shieldConfig = shieldConfig,
+                            permissions = shieldPermissions.copy(
+                                dnsSafeSearchVpnRunning = dnsVpnRunning || shieldPermissions.dnsSafeSearchVpnRunning
+                            ),
+                            disciplineConfig = disciplineConfig,
+                            progress = disciplineProgress,
+                            breakdown = screenTimeBreakdown,
+                            behaviorInsight = recentBehaviorInsight,
+                            installedApps = installedApps,
+                            guardianAuditState = guardianAuditState,
+                            onRequestDnsVpnStart = {
+                                requestNotificationPermissionIfNeeded()
+                                requestAndStartDnsVpn()
+                            },
+                            onStopDnsVpn = { shieldViewModel.stopDnsSafeSearchVpn() },
+                            onEnablePermanentAdultBlock = { shieldViewModel.enablePermanentAdultBlock() },
+                            onOpenSettingsPermissions = {
+                                showDisciplineDashboard = false
+                                openSettings(scrollToPermissions = true)
+                            },
+                            onToggleRandomCheckIn = {
+                                if (it) requestNotificationPermissionIfNeeded()
+                                shieldViewModel.setRandomCheckInEnabled(it)
+                            },
+                            onTestCheckIn = {
+                                requestNotificationPermissionIfNeeded()
+                                shieldViewModel.triggerSampleCheckInNotification()
+                            },
+                            onToggleTimeWasteDetector = { shieldViewModel.setTimeWasteDetectorEnabled(it) },
+                            onToggleProductiveWhitelist = { shieldViewModel.toggleProductiveWhitelistPkg(it) },
+                            onClaimMission = { shieldViewModel.claimDailyMission(it) },
+                            onOpenUrgeToolkit = {
+                                showDisciplineDashboard = false
+                                showUrgeResetSheet = true
+                            },
+                            onRunGuardianAudit = {
+                                coachViewModel.analyzeDisciplinePatterns(
+                                    liveContext = liveContext,
+                                    progress = disciplineProgress,
+                                    breakdown = screenTimeBreakdown,
+                                    behaviorInsight = recentBehaviorInsight
+                                )
+                            },
+                            onClearPrivateLogs = { shieldViewModel.clearPrivateDisciplineLogs() },
+                            onDismiss = { showDisciplineDashboard = false }
+                        )
+                    }
+
+                    if (showCheckInDialog) {
+                        DisciplineCheckInDialog(
+                            behaviorInsight = recentBehaviorInsight,
+                            onSelectResponse = { response ->
+                                shieldViewModel.submitDisciplineCheckIn(response)
+                                showCheckInDialog = false
+                            },
+                            onOpenUrgeReset = { showUrgeResetSheet = true },
+                            onDismiss = { showCheckInDialog = false }
+                        )
+                    }
+
+                    if (showUrgeResetSheet) {
+                        UrgeResetSheet(
+                            urgeResetsCompleted = disciplineProgress.urgeResetsCompleted,
+                            sleepReminderEnabled = disciplineConfig.urgeReminderSleepEnabled,
+                            onToggleSleepReminder = { shieldViewModel.setUrgeSleepReminderEnabled(it) },
+                            onCompleteReset = { shieldViewModel.completeUrgeReset() },
+                            onSwitchToStudyTimer = {
+                                showUrgeResetSheet = false
+                                selectedTab = AppTab.TIMER
+                            },
+                            onDismiss = { showUrgeResetSheet = false }
+                        )
+                    }
+
+                    if (showAlarmEditor) {
+                        AlarmEditorSheet(
+                            initialAlarm = editingAlarm,
+                            availableSounds = devicePrefs.allSounds(),
+                            onPreviewMission = { previewAlarm ->
+                                requestNotificationPermissionIfNeeded()
+                                showAlarmEditor = false
+                                editingAlarm = null
+                                alarmViewModel.testAlarmMission(previewAlarm)
+                            },
+                            onSave = { savedAlarm ->
+                                requestNotificationPermissionIfNeeded()
+                                alarmViewModel.saveAlarm(savedAlarm)
+                                showAlarmEditor = false
+                                editingAlarm = null
+                            },
+                            onDismiss = {
+                                showAlarmEditor = false
+                                editingAlarm = null
+                            }
+                        )
+                    }
                 }
             }
 
+            // Master App Off 1-Minute Reflection Confirmation Dialog (works from Settings & Khusee)
+            if (showMasterOffDialog) {
+                MasterAppOffConfirmationDialog(
+                    onConfirmTurnOff = { reason ->
+                        showMasterOffDialog = false
+                        shieldViewModel.disableAllFeaturesWithReason(reason)
+                    },
+                    onDismiss = { showMasterOffDialog = false }
+                )
+            }
+
+            // Low-Dopamine Bedtime Dimmer visual layer (non-interactive pass-through tint)
+            if (!shieldConfig.masterAppDisabled && uniqueUpgrades.lowDopamineDimmerEnabled && isLowDopamineWindowNow(clockTick)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x38281604))
+                )
+            }
+
             // Floating Toast Overlay
+            // Non-blocking Wax-Seal Completion Burst overlay when a Focus work block finishes
+            WaxSealCompletionBurst(
+                burstTrigger = focusCompletionBurstCount,
+                accentColor = extras.cyanAccent,
+                secondaryColor = extras.amberAccent,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(220.dp)
+            )
+
             AnimatedVisibility(
                 visible = activeToast != null,
                 enter = fadeIn(),
@@ -1075,6 +1812,7 @@ private fun AuthenticatedAspectTracker(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1083,14 +1821,18 @@ private fun AspectTopHeader(
     daysToTarget: Int,
     countdownTitle: String,
     dayMode: String,
-    userDisplayName: String,
-    showAccountMenu: Boolean,
-    onToggleAccountMenu: (Boolean) -> Unit,
+    profileDisplayName: String,
+    avatarVersionMs: Long,
+    streakCount: Long,
+    completedHabitsToday: Int,
+    totalHabitsToday: Int,
+    clockTickMs: Long,
+    focusBurstTrigger: Int,
+    onOpenStreakTab: () -> Unit,
     onCountdownClick: () -> Unit,
     onToggleDayMode: () -> Unit,
     onOpenCoach: () -> Unit,
-    onOpenAppearance: () -> Unit,
-    onSignOut: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     val extras = LocalAspectColors.current
 
@@ -1103,7 +1845,7 @@ private fun AspectTopHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1111,65 +1853,36 @@ private fun AspectTopHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(PureBlack)
-                            .border(1.5.dp, extras.cyanAccent.copy(alpha = 0.65f), CircleShape)
-                            .clickable { onToggleAccountMenu(true) }
-                            .testTag("account_menu_button")
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.aspect_tracker_logo_1796882008720),
-                            contentDescription = "Aspect Tracker Account",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                ProfileAvatarCircle(
+                    avatarVersionMs = avatarVersionMs,
+                    displayName = profileDisplayName,
+                    size = 36.dp,
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("top_bar_profile_avatar_button")
+                )
 
-                    DropdownMenu(
-                        expanded = showAccountMenu,
-                        onDismissRequest = { onToggleAccountMenu(false) }
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = userDisplayName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = extras.mutedText
-                                )
-                            },
-                            onClick = {}
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Sign Out") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = onSignOut,
-                            modifier = Modifier.testTag("sign_out_menu_item")
-                        )
-                    }
-                }
+                Spacer(Modifier.width(8.dp))
 
-                Spacer(Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.header_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.header_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = clockText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.mutedText,
+                            maxLines = 1
                         )
                         Surface(
                             onClick = onCountdownClick,
@@ -1179,20 +1892,15 @@ private fun AspectTopHeader(
                             modifier = Modifier.testTag("countdown_badge_button")
                         ) {
                             Text(
-                                text = "${daysToTarget}d to $countdownTitle",
+                                text = "${daysToTarget}d $countdownTitle",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = extras.amberAccent,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
                     }
-                    Text(
-                        text = clockText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = extras.mutedText,
-                        maxLines = 1
-                    )
                 }
             }
 
@@ -1200,6 +1908,16 @@ private fun AspectTopHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                // Fixed 44dp x 44dp Living Streak Flame & Desk Companion (unclipped outer glow)
+                LivingStreakFlameCompanion(
+                    streakCount = streakCount,
+                    completedHabitsToday = completedHabitsToday,
+                    totalHabitsToday = totalHabitsToday,
+                    clockTickMs = clockTickMs,
+                    focusBurstTrigger = focusBurstTrigger,
+                    onOpenStreakTab = onOpenStreakTab
+                )
+
                 Surface(
                     onClick = onToggleDayMode,
                     shape = RoundedCornerShape(10.dp),
@@ -1209,17 +1927,21 @@ private fun AspectTopHeader(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.CalendarMonth,
                             contentDescription = null,
                             tint = extras.cyanAccent,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(
-                            text = if (dayMode == "sunday") "Sun Mock" else "Weekday",
+                            text = when (dayMode) {
+                                "sunday" -> "Sun"
+                                "custom" -> "Custom"
+                                else -> "Day"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = extras.cyanAccent
                         )
@@ -1238,12 +1960,12 @@ private fun AspectTopHeader(
                 }
 
                 IconButton(
-                    onClick = onOpenAppearance,
-                    modifier = Modifier.testTag("open_wallpaper_picker_button")
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("open_settings_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Wallpaper,
-                        contentDescription = "Wallpapers and Theme",
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Settings and Profile",
                         tint = extras.cyanAccent
                     )
                 }
@@ -1379,52 +2101,51 @@ private fun AspectBottomBar(
     selectedTab: AppTab,
     onSelectTab: (AppTab) -> Unit
 ) {
-    val extras = LocalAspectColors.current
+    val tabs = listOf(
+        AppTab.SCHEDULE to FocusCapsuleItem(
+            id = "schedule",
+            label = stringResource(R.string.nav_schedule),
+            icon = Icons.Default.Schedule,
+            testTag = "nav_tab_${AppTab.SCHEDULE.name.lowercase()}"
+        ),
+        AppTab.TIMER to FocusCapsuleItem(
+            id = "timer",
+            label = stringResource(R.string.nav_timer),
+            icon = Icons.Default.Timer,
+            testTag = "nav_tab_${AppTab.TIMER.name.lowercase()}"
+        ),
+        AppTab.ALARM to FocusCapsuleItem(
+            id = "alarm",
+            label = stringResource(R.string.nav_alarm),
+            icon = Icons.Default.Alarm,
+            testTag = "nav_tab_${AppTab.ALARM.name.lowercase()}"
+        ),
+        AppTab.SHIELD to FocusCapsuleItem(
+            id = "shield",
+            label = stringResource(R.string.nav_shield),
+            icon = Icons.Default.Shield,
+            testTag = "nav_tab_${AppTab.SHIELD.name.lowercase()}"
+        ),
+        AppTab.SCRATCH to FocusCapsuleItem(
+            id = "scratch",
+            label = stringResource(R.string.nav_scratch),
+            icon = Icons.Default.Brush,
+            testTag = "nav_tab_${AppTab.SCRATCH.name.lowercase()}"
+        ),
+        AppTab.STREAK to FocusCapsuleItem(
+            id = "streak",
+            label = stringResource(R.string.nav_streak),
+            icon = Icons.Default.LocalFireDepartment,
+            testTag = "nav_tab_${AppTab.STREAK.name.lowercase()}"
+        )
+    )
+    val selectedIdx = tabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0)
 
-    Surface(
-        color = extras.barSurface,
-        border = BorderStroke(0.5.dp, extras.barBorder)
-    ) {
-        NavigationBar(
-            containerColor = Color.Transparent,
-            modifier = Modifier.navigationBarsPadding()
-        ) {
-            val items = listOf(
-                Triple(AppTab.SCHEDULE, Icons.Default.Schedule, R.string.nav_schedule),
-                Triple(AppTab.TIMER, Icons.Default.Timer, R.string.nav_timer),
-                Triple(AppTab.SHIELD, Icons.Default.Shield, R.string.nav_shield),
-                Triple(AppTab.SCRATCH, Icons.Default.Brush, R.string.nav_scratch),
-                Triple(AppTab.STREAK, Icons.Default.LocalFireDepartment, R.string.nav_streak)
-            )
-            items.forEach { (tab, icon, labelRes) ->
-                val selected = selectedTab == tab
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onSelectTab(tab) },
-                    icon = {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = stringResource(labelRes)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(labelRes),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = extras.cyanAccent,
-                        selectedTextColor = extras.cyanAccent,
-                        indicatorColor = extras.cyanAccent.copy(alpha = 0.18f),
-                        unselectedIconColor = extras.mutedText,
-                        unselectedTextColor = extras.mutedText
-                    ),
-                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                )
-            }
+    FloatingFocusCapsuleDock(
+        items = tabs.map { it.second },
+        selectedIndex = selectedIdx,
+        onSelectIndex = { idx ->
+            tabs.getOrNull(idx)?.first?.let(onSelectTab)
         }
-    }
+    )
 }

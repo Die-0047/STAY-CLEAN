@@ -54,6 +54,23 @@ class ShieldViewModel(
     private val _toasts = MutableSharedFlow<UiToast>(extraBufferCapacity = 8)
     val toasts: SharedFlow<UiToast> = _toasts.asSharedFlow()
 
+    private val disciplineRepo = com.example.discipline.DisciplineRepository(appContext)
+
+    val disciplineConfig: StateFlow<com.example.discipline.DisciplineConfig> = disciplineRepo.configFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), com.example.discipline.DisciplineConfig())
+
+    val disciplineProgress: StateFlow<com.example.discipline.DisciplineProgressState> = disciplineRepo.progressFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), com.example.discipline.DisciplineProgressState())
+
+    val timeWasteState = com.example.discipline.DisciplineRuntimeBus.timeWasteState
+    val dnsVpnRunning = com.example.shield.AspectAdultDnsVpnService.isRunning
+
+    private val _screenTimeBreakdown = MutableStateFlow(com.example.discipline.ScreenTimeBreakdown())
+    val screenTimeBreakdown: StateFlow<com.example.discipline.ScreenTimeBreakdown> = _screenTimeBreakdown.asStateFlow()
+
+    private val _recentBehaviorInsight = MutableStateFlow(com.example.discipline.RecentBehaviorInsight())
+    val recentBehaviorInsight: StateFlow<com.example.discipline.RecentBehaviorInsight> = _recentBehaviorInsight.asStateFlow()
+
     init {
         refreshSystemState()
     }
@@ -70,11 +87,32 @@ class ShieldViewModel(
             }
             _installedApps.value = apps
 
-            val currentLimits = repo.getSnapshot().appDailyLimits
+            val shieldSnap = repo.getSnapshot()
+            val discSnap = disciplineRepo.getConfigSnapshot()
             val summaries = withContext(Dispatchers.IO) {
-                UsageStatsHelper.buildUsageSummaries(appContext, currentLimits)
+                UsageStatsHelper.buildUsageSummaries(appContext, shieldSnap.appDailyLimits)
             }
             _usageSummaries.value = summaries
+
+            val breakdown = withContext(Dispatchers.IO) {
+                UsageStatsHelper.computeScreenTimeBreakdown(
+                    context = appContext,
+                    productivePackages = discSnap.productiveWhitelistPackages + shieldSnap.whitelistedAppPackages,
+                    guardedPackages = shieldSnap.guardedAppPackages
+                )
+            }
+            _screenTimeBreakdown.value = breakdown
+
+            val insight = withContext(Dispatchers.IO) {
+                UsageStatsHelper.analyzeRecentBehavior(appContext, shieldSnap.guardedAppPackages)
+            }
+            _recentBehaviorInsight.value = insight
+
+            disciplineRepo.updateScreenTimeBuckets(
+                productiveMin = breakdown.productiveMinutes,
+                recreationalMin = breakdown.recreationalMinutes
+            )
+            com.example.discipline.DisciplineCheckScheduler.scheduleNextRandomCheck(appContext)
         }
     }
 
@@ -213,8 +251,12 @@ class ShieldViewModel(
 
     fun removeBlockedKeyword(keyword: String) {
         viewModelScope.launch {
-            repo.removeBlockedKeyword(keyword)
-            emitToast("Removed keyword \"$keyword\".")
+            val removed = repo.removeBlockedKeyword(keyword)
+            if (removed) {
+                emitToast("Removed keyword \"$keyword\".")
+            } else {
+                emitToast("\"$keyword\" is permanently locked and cannot be removed.", accentAmber = true)
+            }
         }
     }
 
@@ -423,8 +465,53 @@ class ShieldViewModel(
 
     fun removeBlockedWebsite(domain: String) {
         viewModelScope.launch {
-            repo.removeBlockedWebsite(domain)
-            emitToast("Removed $domain from blocked websites.")
+            val removed = repo.removeBlockedWebsite(domain)
+            if (removed) {
+                emitToast("Removed $domain from blocked websites.")
+            } else {
+                emitToast("$domain is permanently locked and cannot be removed.", accentAmber = true)
+            }
+        }
+    }
+
+    fun enablePermanentAdultBlock() {
+        viewModelScope.launch {
+            repo.enablePermanentAdultBlock()
+            emitToast("Adult Content Shield locked permanently!")
+        }
+    }
+
+    fun addPermanentWebBlock(rawInput: String) {
+        viewModelScope.launch {
+            val added = repo.addPermanentWebBlock(rawInput)
+            if (added != null) {
+                emitToast("Permanently blocked \"$added\" across all browsers!")
+            } else {
+                emitToast("Enter at least 2 characters to lock permanently.", accentAmber = true)
+            }
+        }
+    }
+
+    fun disableAllFeaturesWithReason(reason: String) {
+        val clean = reason.trim()
+        if (clean.length < 6) return
+        viewModelScope.launch {
+            repo.setMasterAppDisabled(disabled = true, reason = clean)
+            com.example.timer.FocusTimerService.pause(appContext)
+            com.example.timer.SoundAlertPlayer.stop()
+            com.example.reminders.AspectKeepAliveService.stop(appContext)
+            emitToast("All app features turned OFF.", accentAmber = true)
+        }
+    }
+
+    fun enableAllFeatures() {
+        viewModelScope.launch {
+            repo.setMasterAppDisabled(disabled = false, reason = "")
+            val prefs = com.example.data.DevicePreferencesRepository(appContext).getSnapshot()
+            if (prefs.keepAliveEnabled) {
+                com.example.reminders.AspectKeepAliveService.start(appContext)
+            }
+            emitToast("All app features are back ON!")
         }
     }
 
@@ -535,10 +622,243 @@ class ShieldViewModel(
         viewModelScope.launch { repo.removeBookmark(id) }
     }
 
+    fun setWhitelistOnlyEnabled(enabled: Boolean) {
+        if (!enabled && isStrictLockEngaged()) {
+            emitToast("Strict Study Lock keeps Whitelist-Only Sanctuary locked until your block ends!", accentAmber = true)
+            return
+        }
+        viewModelScope.launch {
+            repo.setWhitelistOnlyEnabled(enabled)
+            emitToast(
+                if (enabled) "Whitelist-Only Sanctuary ARMED — only Study Apps can open!" else "Whitelist-Only Mode turned off.",
+                accentAmber = !enabled
+            )
+        }
+    }
+
+    fun setWhitelistAutoWithFocus(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setWhitelistAutoWithFocus(enabled)
+            emitToast(
+                if (enabled) "Auto-Whitelist armed for every Focus & Study session." else "Auto-Whitelist during Focus disabled."
+            )
+        }
+    }
+
+    fun toggleWhitelistedPackage(packageName: String) {
+        viewModelScope.launch {
+            repo.toggleWhitelistedPackage(packageName)
+        }
+    }
+
+    fun setSettingsTamperGuardEnabled(enabled: Boolean) {
+        if (!enabled && isStrictLockEngaged()) {
+            emitToast("Settings Tamper Guard cannot be turned off during active Strict Lock!", accentAmber = true)
+            return
+        }
+        viewModelScope.launch {
+            repo.setSettingsTamperGuardEnabled(enabled)
+            emitToast(
+                if (enabled) "Settings Tamper Guard ON — blocks Force-Stop & Accessibility disable during Focus." else "Settings Tamper Guard paused.",
+                accentAmber = !enabled
+            )
+        }
+    }
+
+    fun setSplitScreenGuardEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setSplitScreenGuardEnabled(enabled)
+            emitToast(
+                if (enabled) "Split-Screen & Quick-Switch Window Guard enabled." else "Multi-window scanning paused."
+            )
+        }
+    }
+
+    fun setSilenceNotificationsDuringFocus(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setSilenceNotificationsDuringFocus(enabled)
+            emitToast(
+                if (enabled) "Distracting notifications will be silenced during Focus & Bedtime." else "Focus Notification Silencer paused."
+            )
+        }
+    }
+
+    fun clearSilencedDigest() {
+        viewModelScope.launch {
+            repo.clearSilencedDigest()
+            emitToast("Cleared today's silenced notifications digest.")
+        }
+    }
+
     fun clearLocalHistory() {
         viewModelScope.launch {
             repo.clearLocalHistory()
             emitToast("Local Shield counters and intentions cleared.")
+        }
+    }
+
+    fun startDnsSafeSearchVpn() {
+        viewModelScope.launch {
+            val ok = com.example.shield.AspectAdultDnsVpnService.start(appContext)
+            if (ok) {
+                disciplineRepo.setDnsSafeSearchVpnEnabled(true)
+                emitToast("SafeSearch DNS Guard ARMED across Wi-Fi & Mobile Data!")
+            } else {
+                emitToast("Grant Android VPN permission to arm SafeSearch DNS.", accentAmber = true)
+            }
+            refreshSystemState()
+        }
+    }
+
+    fun stopDnsSafeSearchVpn() {
+        viewModelScope.launch {
+            com.example.shield.AspectAdultDnsVpnService.stop(appContext)
+            disciplineRepo.setDnsSafeSearchVpnEnabled(false)
+            emitToast("SafeSearch DNS Guard paused.", accentAmber = true)
+            refreshSystemState()
+        }
+    }
+
+    fun setRandomCheckInEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            disciplineRepo.setRandomCheckInEnabled(enabled)
+            com.example.discipline.DisciplineCheckScheduler.scheduleNextRandomCheck(appContext, forceReschedule = true)
+            emitToast(
+                if (enabled) "Random AI Productivity Check-Ins enabled." else "Random AI Check-Ins paused."
+            )
+        }
+    }
+
+    fun setCheckInWakingWindow(startHHmm: String, endHHmm: String) {
+        viewModelScope.launch {
+            disciplineRepo.setWakingWindow(startHHmm, endHHmm)
+            com.example.discipline.DisciplineCheckScheduler.scheduleNextRandomCheck(appContext, forceReschedule = true)
+            emitToast("Check-in waking hours saved ($startHHmm – $endHHmm).")
+        }
+    }
+
+    fun triggerSampleCheckInNotification() {
+        viewModelScope.launch {
+            val insight = withContext(Dispatchers.IO) {
+                UsageStatsHelper.analyzeRecentBehavior(appContext, config.value.guardedAppPackages)
+            }
+            _recentBehaviorInsight.value = insight
+            com.example.discipline.DisciplineCheckScheduler.postDisciplineCheckNotification(appContext, insight)
+            com.example.discipline.DisciplineRuntimeBus.requestPrompt(
+                com.example.discipline.DisciplineRuntimeBus.PROMPT_CHECK_IN
+            )
+        }
+    }
+
+    fun submitDisciplineCheckIn(response: com.example.discipline.CheckInResponse) {
+        viewModelScope.launch {
+            val insight = withContext(Dispatchers.IO) {
+                UsageStatsHelper.analyzeRecentBehavior(appContext, config.value.guardedAppPackages)
+            }
+            disciplineRepo.recordDisciplineCheckResponse(
+                response = response,
+                foregroundLabel = insight.topRecentLabel,
+                switchesLast5Min = insight.switchesLast5Min
+            )
+            com.example.discipline.DisciplineCheckScheduler.dismissCheckNotification(appContext)
+            com.example.discipline.DisciplineCheckScheduler.scheduleNextRandomCheck(appContext, forceReschedule = true)
+            emitToast(
+                if (response.productive) {
+                    "+${response.xpBonus} XP — Logged \"${response.label}\". Keep up the steady flow!"
+                } else {
+                    "+${response.xpBonus} XP — Honest check-in logged. Take a reset if you'd like!"
+                },
+                accentAmber = !response.productive
+            )
+        }
+    }
+
+    fun setTimeWasteDetectorEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            disciplineRepo.setTimeWasteDetectorEnabled(enabled)
+            if (!enabled) com.example.discipline.TimeWasteDetector.resetTracking()
+            emitToast(
+                if (enabled) "10-Min Time-Waste Detector active." else "Time-Waste Detector paused."
+            )
+        }
+    }
+
+    fun toggleProductiveWhitelistPkg(pkg: String) {
+        viewModelScope.launch {
+            disciplineRepo.toggleProductiveWhitelist(pkg)
+        }
+    }
+
+    fun startPlannedBreak5m() {
+        com.example.discipline.TimeWasteDetector.startPlannedBreak(5)
+        emitToast("5-minute planned break started. Time-Waste detector paused briefly.")
+    }
+
+    fun completeUrgeReset() {
+        viewModelScope.launch {
+            disciplineRepo.recordUrgeResetCompleted()
+            emitToast("+25 XP — Reset complete. You chose clarity over impulse!")
+        }
+    }
+
+    fun setUrgeSleepReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            disciplineRepo.setUrgeSleepReminderEnabled(enabled)
+        }
+    }
+
+    fun claimDailyMission(mission: com.example.discipline.DailyMission) {
+        viewModelScope.launch {
+            disciplineRepo.claimMissionReward(mission)
+            emitToast("Mission Complete! +${mission.xpReward} XP awarded.")
+        }
+    }
+
+    fun saveAccountabilityCall(
+        enabled: Boolean,
+        contactName: String,
+        phoneNumber: String,
+        autoLaunchDialer: Boolean
+    ) {
+        viewModelScope.launch {
+            val clean = com.example.discipline.AccountabilityCallHelper.sanitizePhoneNumber(phoneNumber)
+            if (enabled && !com.example.discipline.AccountabilityCallHelper.isValidPhoneNumber(clean)) {
+                emitToast("Enter a valid phone number (at least 6 digits) first.", accentAmber = true)
+                return@launch
+            }
+            disciplineRepo.setAccountabilityCallConfig(
+                enabled = enabled,
+                contactName = contactName,
+                phoneNumber = clean.ifBlank { phoneNumber.trim() },
+                autoLaunchDialer = autoLaunchDialer
+            )
+            emitToast(
+                if (enabled) {
+                    "Accountability Call ARMED -> ${contactName.trim().ifBlank { clean }}"
+                } else {
+                    "Accountability Call paused."
+                },
+                accentAmber = !enabled
+            )
+        }
+    }
+
+    fun testAccountabilityCall(phoneNumber: String) {
+        val clean = com.example.discipline.AccountabilityCallHelper.sanitizePhoneNumber(phoneNumber)
+        if (!com.example.discipline.AccountabilityCallHelper.isValidPhoneNumber(clean)) {
+            emitToast("Enter a valid phone number (at least 6 digits) to test dialer.", accentAmber = true)
+            return
+        }
+        val launched = com.example.discipline.AccountabilityCallHelper.launchDialer(appContext, clean)
+        if (!launched) {
+            emitToast("No phone dialer app found on this device.", accentAmber = true)
+        }
+    }
+
+    fun clearPrivateDisciplineLogs() {
+        viewModelScope.launch {
+            disciplineRepo.clearPrivateLogs()
+            emitToast("Private blocked-attempt & check-in logs cleared.")
         }
     }
 

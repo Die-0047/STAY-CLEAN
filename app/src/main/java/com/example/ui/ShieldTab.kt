@@ -1,8 +1,6 @@
 package com.example.ui
 
-import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,15 +13,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Insights
-import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.example.data.DangerZoneSummary
+import com.example.data.UniqueUpgradesSnapshot
 import com.example.shield.AppUsageSummary
 import com.example.shield.CustomBlockingSchedule
 import com.example.shield.InstalledAppInfo
@@ -58,7 +52,6 @@ import com.example.shield.ShieldSubTab
 import com.example.shield.ShieldSyncSnapshot
 import com.example.shield.UsageStatsHelper
 import com.example.ui.theme.LocalAspectColors
-import com.example.ui.theme.Slate950
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,7 +64,7 @@ fun ShieldTab(
     installedApps: List<InstalledAppInfo>,
     usageSummaries: List<AppUsageSummary>,
     onRefreshSystemState: () -> Unit,
-    onRequestNotifications: () -> Unit,
+    onOpenSettingsPermissions: () -> Unit,
     goalBadgeText: String,
     savedFlashcards: List<com.example.data.SavedFlashcard> = emptyList(),
     onSetPauseEnabled: (Boolean) -> Unit,
@@ -109,6 +102,8 @@ fun ShieldTab(
     onRemoveBlockedWebsite: (String) -> Unit,
     onAddBlockedKeyword: (String) -> Unit,
     onRemoveBlockedKeyword: (String) -> Unit,
+    onEnablePermanentAdultBlock: () -> Unit = {},
+    onAddPermanentWebBlock: (String) -> Unit = {},
     onSaveCustomSchedule: (CustomBlockingSchedule) -> Unit,
     onDeleteCustomSchedule: (String) -> Unit,
     onSetScheduleAlertsEnabled: (Boolean) -> Unit,
@@ -119,13 +114,6 @@ fun ShieldTab(
     onAddBookmark: (String, String, String) -> Unit,
     onRemoveBookmark: (String) -> Unit,
     onClearLocalHistory: () -> Unit,
-    keepAliveEnabled: Boolean,
-    autoStartOnBootEnabled: Boolean,
-    scheduleTransitionAlertsEnabled: Boolean,
-    onToggleKeepAlive: (Boolean) -> Unit,
-    onToggleAutoStartOnBoot: (Boolean) -> Unit,
-    onToggleScheduleTransitionAlerts: (Boolean) -> Unit,
-    onTestScheduleTransitionAlert: () -> Unit,
     strictLockEngaged: Boolean,
     requestedSubTab: ShieldSubTab? = null,
     onSubTabRequestConsumed: () -> Unit = {},
@@ -138,13 +126,31 @@ fun ShieldTab(
     onDetourNavigate: (String) -> Unit = {},
     lectureGuardState: com.example.shield.LectureGuardState = com.example.shield.LectureGuardState(),
     onStartYouTubeLectureGuard: (String) -> Unit = {},
-    onStopYouTubeLectureGuard: () -> Unit = {}
+    onStopYouTubeLectureGuard: () -> Unit = {},
+    uniqueUpgrades: UniqueUpgradesSnapshot = UniqueUpgradesSnapshot(),
+    onAutoArmDangerZone: (DangerZoneSummary) -> Unit = {},
+    onToggleLowDopamineDimmer: (Boolean) -> Unit = {},
+    onSetWhitelistOnly: (Boolean) -> Unit = {},
+    onSetWhitelistAutoWithFocus: (Boolean) -> Unit = {},
+    onToggleWhitelistedPackage: (String) -> Unit = {},
+    onSetSettingsTamperGuard: (Boolean) -> Unit = {},
+    onSetSplitScreenGuard: (Boolean) -> Unit = {},
+    onSetSilenceNotifications: (Boolean) -> Unit = {},
+    onClearSilencedDigest: () -> Unit = {},
+    onRequestTurnOffAll: () -> Unit = {},
+    onTurnBackOnAll: () -> Unit = {},
+    dnsVpnRunning: Boolean = false,
+    blockedAdultAttemptsToday: Int = 0,
+    disciplineConfig: com.example.discipline.DisciplineConfig = com.example.discipline.DisciplineConfig(),
+    onRequestDnsVpnStart: () -> Unit = {},
+    onStopDnsVpn: () -> Unit = {},
+    onSaveAccountabilityCall: (enabled: Boolean, contactName: String, phoneNumber: String, autoLaunchDialer: Boolean) -> Unit = { _, _, _, _ -> },
+    onTestAccountabilityCall: (phoneNumber: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val extras = LocalAspectColors.current
     var activeSubTab by remember { mutableStateOf(ShieldSubTab.FRICTION) }
-    var showPrivacyDisclosure by remember { mutableStateOf(false) }
 
     LaunchedEffect(requestedSubTab) {
         if (requestedSubTab != null) {
@@ -153,55 +159,18 @@ fun ShieldTab(
         }
     }
 
-    // Refresh permissions & usage stats whenever user returns from Android Settings
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         onRefreshSystemState()
     }
 
-    val openOverlaySettings = {
-        runCatching {
-            context.startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
-        Unit
-    }
-
-    val openUsageSettings = {
-        runCatching {
-            context.startActivity(
-                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
-        Unit
-    }
-
-    val openAccessibilitySettings = {
-        runCatching {
-            context.startActivity(
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
-        Unit
-    }
-
     val allCorePermissionsReady =
-        permissions.accessibilityEnabled && permissions.usageAccessGranted
+        permissions.accessibilityEnabled && permissions.usageAccessGranted && permissions.overlayEnabled
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Shield Status & 4-Permission Setup Card
+        // Clean Focus Shield Engine Status Card (all permission controls live in Settings)
         GlassCard(
             activeGlow = allCorePermissionsReady,
             modifier = Modifier
@@ -227,15 +196,15 @@ fun ShieldTab(
                         )
                         Column {
                             Text(
-                                text = "Focus Shield Engine",
+                                text = "Held Back \u2022 Focus Shield",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = if (allCorePermissionsReady) {
-                                    "4-Step System Overlay Armed \u2022 100% On-Device"
+                                    "Anti-Time-Waste Blocker Armed \u2022 100% On-Device"
                                 } else {
-                                    "Grant Overlay, Accessibility & Usage Access below"
+                                    "Complete permission setup in Settings to arm Held Back"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = extras.mutedText
@@ -245,74 +214,58 @@ fun ShieldTab(
 
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (allCorePermissionsReady) {
-                            extras.emeraldAccent.copy(alpha = 0.18f)
-                        } else {
-                            extras.amberAccent.copy(alpha = 0.18f)
+                        color = when {
+                            config.masterAppDisabled -> extras.roseAccent.copy(alpha = 0.18f)
+                            allCorePermissionsReady -> extras.emeraldAccent.copy(alpha = 0.18f)
+                            else -> extras.amberAccent.copy(alpha = 0.18f)
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (allCorePermissionsReady) {
-                                extras.emeraldAccent.copy(alpha = 0.45f)
-                            } else {
-                                extras.amberAccent.copy(alpha = 0.45f)
+                            when {
+                                config.masterAppDisabled -> extras.roseAccent.copy(alpha = 0.45f)
+                                allCorePermissionsReady -> extras.emeraldAccent.copy(alpha = 0.45f)
+                                else -> extras.amberAccent.copy(alpha = 0.45f)
                             }
                         )
                     ) {
                         Text(
-                            text = if (allCorePermissionsReady) "ARMED" else "SETUP",
+                            text = when {
+                                config.masterAppDisabled -> "OFF"
+                                allCorePermissionsReady -> "ARMED"
+                                else -> "SETUP"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (allCorePermissionsReady) extras.emeraldAccent else extras.amberAccent,
+                            color = when {
+                                config.masterAppDisabled -> extras.roseAccent
+                                allCorePermissionsReady -> extras.emeraldAccent
+                                else -> extras.amberAccent
+                            },
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
 
-                // 2x2 Permission Grid (Overlay, Accessibility, Usage Access, Alerts)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PermissionBadgeButton(
-                            title = "Screen Overlay",
-                            granted = permissions.overlayEnabled,
-                            onClick = openOverlaySettings,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("shield_overlay_setup_button")
-                        )
-                        PermissionBadgeButton(
-                            title = "Accessibility",
-                            granted = permissions.accessibilityEnabled,
-                            onClick = { showPrivacyDisclosure = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("shield_accessibility_setup_button")
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PermissionBadgeButton(
-                            title = "Usage Access",
-                            granted = permissions.usageAccessGranted,
-                            onClick = openUsageSettings,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("shield_usage_setup_button")
-                        )
-                        PermissionBadgeButton(
-                            title = "Notifications",
-                            granted = permissions.notificationsGranted,
-                            onClick = onRequestNotifications,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("shield_notif_setup_button")
-                        )
-                    }
+                // Master 1-Click Power Switch (with 1-minute reflection timer + reason prompt)
+                MasterAppPowerSwitchCard(
+                    masterAppDisabled = config.masterAppDisabled,
+                    lastOffReason = config.masterOffReason,
+                    onRequestTurnOff = onRequestTurnOffAll,
+                    onTurnBackOn = onTurnBackOnAll
+                )
+
+                if (!allCorePermissionsReady) {
+                    val missing = buildList {
+                        if (!permissions.accessibilityEnabled) add("Accessibility")
+                        if (!permissions.overlayEnabled) add("Overlay")
+                        if (!permissions.usageAccessGranted) add("Usage Access")
+                    }.joinToString(", ")
+                    MissingPermissionBanner(
+                        title = "Held Back permissions needed",
+                        subtitle = "Enable $missing in Settings to activate instant time-waste blocking.",
+                        onOpenSettings = onOpenSettingsPermissions,
+                        modifier = Modifier.testTag("shield_missing_perms_banner")
+                    )
                 }
 
                 // Live Auto-Block Status Strip
@@ -380,17 +333,6 @@ fun ShieldTab(
                 }
             }
         }
-
-        // Background Keep-Alive, Swipe-Away Survival, Schedule Alerts & Boot Auto-Start Card
-        BackgroundProtectionCard(
-            keepAliveEnabled = keepAliveEnabled,
-            autoStartOnBootEnabled = autoStartOnBootEnabled,
-            scheduleTransitionAlertsEnabled = scheduleTransitionAlertsEnabled,
-            onToggleKeepAlive = onToggleKeepAlive,
-            onToggleAutoStartOnBoot = onToggleAutoStartOnBoot,
-            onToggleScheduleTransitionAlerts = onToggleScheduleTransitionAlerts,
-            onTestScheduleTransitionAlert = onTestScheduleTransitionAlert
-        )
 
         // 4 Segmented Sub-Tabs inside Shield
         Surface(
@@ -522,6 +464,9 @@ fun ShieldTab(
             ShieldSubTab.BLOCKING -> {
                 ShieldBlockingSection(
                     config = config,
+                    permissions = permissions,
+                    syncState = syncState,
+                    strictLockEngaged = strictLockEngaged,
                     installedApps = installedApps,
                     usageSummaries = usageSummaries,
                     lectureGuardState = lectureGuardState,
@@ -533,9 +478,25 @@ fun ShieldTab(
                     onRemoveBlockedWebsite = onRemoveBlockedWebsite,
                     onAddBlockedKeyword = onAddBlockedKeyword,
                     onRemoveBlockedKeyword = onRemoveBlockedKeyword,
+                    onEnablePermanentAdultBlock = onEnablePermanentAdultBlock,
+                    onAddPermanentWebBlock = onAddPermanentWebBlock,
                     onSaveCustomSchedule = onSaveCustomSchedule,
                     onDeleteCustomSchedule = onDeleteCustomSchedule,
-                    onSetScheduleAlertsEnabled = onSetScheduleAlertsEnabled
+                    onSetScheduleAlertsEnabled = onSetScheduleAlertsEnabled,
+                    onSetWhitelistOnly = onSetWhitelistOnly,
+                    onSetWhitelistAutoWithFocus = onSetWhitelistAutoWithFocus,
+                    onToggleWhitelistedPackage = onToggleWhitelistedPackage,
+                    onSetSettingsTamperGuard = onSetSettingsTamperGuard,
+                    onSetSplitScreenGuard = onSetSplitScreenGuard,
+                    onSetSilenceNotifications = onSetSilenceNotifications,
+                    onOpenSettingsPermissions = onOpenSettingsPermissions,
+                    dnsVpnRunning = dnsVpnRunning,
+                    blockedAdultAttemptsToday = blockedAdultAttemptsToday,
+                    disciplineConfig = disciplineConfig,
+                    onRequestDnsVpnStart = onRequestDnsVpnStart,
+                    onStopDnsVpn = onStopDnsVpn,
+                    onSaveAccountabilityCall = onSaveAccountabilityCall,
+                    onTestAccountabilityCall = onTestAccountabilityCall
                 )
             }
 
@@ -555,152 +516,15 @@ fun ShieldTab(
                     config = config,
                     permissions = permissions,
                     usageSummaries = usageSummaries,
-                    onOpenUsageSettings = openUsageSettings,
-                    onOpenAccessibilityDisclosure = { showPrivacyDisclosure = true },
+                    onOpenSettingsPermissions = onOpenSettingsPermissions,
                     onSetAppDailyLimit = onSetAppDailyLimit,
-                    onClearLocalHistory = onClearLocalHistory
+                    onClearLocalHistory = onClearLocalHistory,
+                    onClearSilencedDigest = onClearSilencedDigest,
+                    uniqueUpgrades = uniqueUpgrades,
+                    onAutoArmDangerZone = onAutoArmDangerZone,
+                    onToggleLowDopamineDimmer = onToggleLowDopamineDimmer
                 )
             }
         }
     }
-
-    if (showPrivacyDisclosure) {
-        AccessibilityPrivacyDisclosureDialog(
-            isAlreadyEnabled = permissions.accessibilityEnabled,
-            onDismiss = { showPrivacyDisclosure = false },
-            onOpenSettings = {
-                showPrivacyDisclosure = false
-                openAccessibilitySettings()
-            }
-        )
-    }
-}
-
-@Composable
-private fun PermissionBadgeButton(
-    title: String,
-    granted: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val extras = LocalAspectColors.current
-    val tint = if (granted) extras.emeraldAccent else extras.amberAccent
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = tint.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
-        modifier = modifier
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-        ) {
-            Icon(
-                imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(18.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (granted) "Enabled" else "Tap Setup",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tint,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AccessibilityPrivacyDisclosureDialog(
-    isAlreadyEnabled: Boolean,
-    onDismiss: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    val extras = LocalAspectColors.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Default.PrivacyTip,
-                contentDescription = null,
-                tint = extras.cyanAccent,
-                modifier = Modifier.size(30.dp)
-            )
-        },
-        title = {
-            Text(
-                text = "Local-Only Accessibility Disclosure",
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Aspect Tracker uses Android's Accessibility Service API solely to power your on-device Focus Shield:",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    text = "\u2022 Detects when you open selected distracting apps to display the 4-step breathing overlay, Intentions prompt, Daily Limits, or Focus Session lock.\n" +
-                        "\u2022 Detects Reels & Shorts video feeds inside YouTube, Instagram, Facebook, and Snapchat so it can close only the short-form feed.\n" +
-                        "\u2022 Checks the address bar in supported mobile browsers to enforce your Blocked Websites list.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = extras.mutedText
-                )
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = extras.emeraldAccent.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, extras.emeraldAccent.copy(alpha = 0.35f))
-                ) {
-                    Text(
-                        text = "Privacy Promise: No personal information is collected, no browsing or usage data is uploaded to the cloud, and nothing is shared with third parties. Everything stays strictly on your device.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = extras.emeraldAccent,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = extras.amberAccent.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, extras.amberAccent.copy(alpha = 0.35f))
-                ) {
-                    Text(
-                        text = "Android 13+ Sideload Tip: If the Accessibility toggle appears grayed out, open Android Settings \u2192 Apps \u2192 Aspect Tracker \u2192 tap the 3-dot menu (\u22EE) at top right \u2192 \"Allow restricted settings\", then return here.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extras.amberAccent,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onOpenSettings,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = extras.cyanAccent,
-                    contentColor = Slate950
-                ),
-                modifier = Modifier.testTag("confirm_open_accessibility_settings")
-            ) {
-                Text(if (isAlreadyEnabled) "Manage in Settings" else "Continue to Settings")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Not Now")
-            }
-        }
-    )
 }

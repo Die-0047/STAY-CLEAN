@@ -45,16 +45,23 @@ object BackgroundStreakTracker {
         val tracker = runCatching { repo.fetchTrackerState(uid) }.getOrNull() ?: return
         val prefs = prefsRepo.getSnapshot()
 
+        val totalHabits = prefs.totalHabitsCount().coerceAtLeast(1)
+        val requiredCount = com.example.data.requiredHabitsForStreak(totalHabits)
+
         if (tracker.lastActiveDate.isNotBlank() && tracker.lastActiveDate != todayKey) {
-            val doneCount = tracker.completedHabitCount()
-            val freezeProtected = doneCount < 4 &&
+            val doneCount = if (prefs.customHabits.isNotEmpty()) {
+                maxOf(prefs.completedHabitsCount(tracker.lastActiveDate), tracker.completedHabitCount())
+            } else {
+                tracker.completedHabitCount()
+            }
+            val freezeProtected = doneCount < requiredCount &&
                 tracker.streakCount > 0L &&
                 prefs.autoUseStreakFreeze &&
                 prefs.streakFreezeTokens > 0 &&
                 prefsRepo.consumeStreakFreezeToken(todayKey)
 
             val nextStreak = when {
-                doneCount >= 4 -> tracker.streakCount + 1L
+                doneCount >= requiredCount -> tracker.streakCount + 1L
                 freezeProtected -> tracker.streakCount
                 else -> 0L
             }
@@ -76,38 +83,40 @@ object BackgroundStreakTracker {
 
             if (result.isSuccess) {
                 sp.edit().putString(KEY_LAST_CHECKED_DATE, todayKey).apply()
+                prefsRepo.clearAllCustomHabitChecks()
 
                 prefsRepo.updateWidgetMirror(
                     allWindows = prefs.cachedAllScheduleWindows,
                     countdownTitle = tracker.countdownTitle,
                     countdownDateIso = tracker.countdownDateIso,
                     streakCount = nextStreak,
-                    completedHabitsToday = 0
+                    completedHabitsToday = 0,
+                    totalHabitsToday = totalHabits
                 )
                 AspectScheduleWidgetProvider.requestUpdateAll(appCtx)
 
                 when {
-                    doneCount >= 4 -> {
+                    doneCount >= requiredCount -> {
                         val earnedFreeze = prefsRepo.awardStreakFreezeIfEligible(nextStreak)
                         val bonus = if (earnedFreeze) " You earned +1 Streak Freeze token!" else ""
                         ForegroundServiceNotificationManager.postStreakNotification(
                             context = appCtx,
                             title = "Streak Extended: $nextStreak Days!",
-                            body = "Yesterday's $doneCount/6 habits locked in automatically.$bonus Ready for today's targets."
+                            body = "Yesterday's $doneCount/$totalHabits habits locked in automatically.$bonus Ready for today's targets."
                         )
                     }
                     freezeProtected -> {
                         ForegroundServiceNotificationManager.postStreakNotification(
                             context = appCtx,
                             title = "Streak Freeze Protected Your $nextStreak-Day Streak",
-                            body = "Only $doneCount/6 habits were checked yesterday, so 1 Streak Freeze token kept your streak alive."
+                            body = "Only $doneCount/$totalHabits habits were checked yesterday, so 1 Streak Freeze token kept your streak alive."
                         )
                     }
                     else -> {
                         ForegroundServiceNotificationManager.postStreakNotification(
                             context = appCtx,
                             title = "Fresh Day — Start a New Streak!",
-                            body = "Yesterday finished at $doneCount/6 habits. Hit 4/6 today to rebuild momentum."
+                            body = "Yesterday finished at $doneCount/$totalHabits habits. Hit $requiredCount/$totalHabits today to rebuild momentum."
                         )
                     }
                 }
@@ -117,12 +126,18 @@ object BackgroundStreakTracker {
         } else {
             // Already on today's date; keep local mirror aligned with cloud truth
             sp.edit().putString(KEY_LAST_CHECKED_DATE, todayKey).apply()
+            val todayDone = if (prefs.customHabits.isNotEmpty()) {
+                prefs.completedHabitsCount(todayKey)
+            } else {
+                tracker.completedHabitCount()
+            }
             prefsRepo.updateWidgetMirror(
                 allWindows = prefs.cachedAllScheduleWindows,
                 countdownTitle = tracker.countdownTitle,
                 countdownDateIso = tracker.countdownDateIso,
                 streakCount = tracker.streakCount,
-                completedHabitsToday = tracker.completedHabitCount()
+                completedHabitsToday = todayDone,
+                totalHabitsToday = totalHabits
             )
             AspectScheduleWidgetProvider.requestUpdateAll(appCtx)
         }

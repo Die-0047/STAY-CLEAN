@@ -80,14 +80,18 @@ class AspectScheduleWidgetProvider : AppWidgetProvider() {
         const val NAV_OPEN_STAMP_BOOK = "OPEN_STAMP_BOOK"
 
         fun requestUpdateAll(context: Context) {
-            val appCtx = context.applicationContext
-            val manager = AppWidgetManager.getInstance(appCtx)
-            val ids = manager.getAppWidgetIds(
-                ComponentName(appCtx, AspectScheduleWidgetProvider::class.java)
-            )
-            if (ids.isEmpty()) return
-            CoroutineScope(Dispatchers.IO).launch {
-                updateWidgetsInternal(appCtx, manager, ids)
+            runCatching {
+                val appCtx = context.applicationContext
+                val manager = AppWidgetManager.getInstance(appCtx)
+                val ids = manager.getAppWidgetIds(
+                    ComponentName(appCtx, AspectScheduleWidgetProvider::class.java)
+                )
+                if (ids.isEmpty()) return
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching {
+                        updateWidgetsInternal(appCtx, manager, ids)
+                    }
+                }
             }
         }
 
@@ -257,7 +261,7 @@ class AspectScheduleWidgetProvider : AppWidgetProvider() {
             val photoBmp = stamp?.let {
                 StudyStampPhotoStore.loadStampBitmap(context, it.photoFileName, maxDim = 220)
             }
-            if (photoBmp != null) {
+            if (photoBmp != null && !photoBmp.isRecycled && photoBmp.width > 0 && photoBmp.height > 0) {
                 val srcSize = min(photoBmp.width, photoBmp.height)
                 val sx = (photoBmp.width - srcSize) / 2
                 val sy = (photoBmp.height - srcSize) / 2

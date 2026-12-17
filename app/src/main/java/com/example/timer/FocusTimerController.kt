@@ -16,11 +16,16 @@ data class FocusTimerState(
     val secondsLeft: Int = TimerPreset.DEEP_FOCUS.workSeconds,
     val totalPhaseSeconds: Int = TimerPreset.DEEP_FOCUS.workSeconds,
     val running: Boolean = false,
-    val eyeRestEnabled: Boolean = true
+    val eyeRestEnabled: Boolean = true,
+    val endElapsedRealtimeMs: Long = 0L,
+    val customSessionLabel: String? = null
 ) {
     val progress: Float
         get() = if (totalPhaseSeconds <= 0) 0f
         else 1f - (secondsLeft.toFloat() / totalPhaseSeconds.toFloat()).coerceIn(0f, 1f)
+
+    val activeTitle: String
+        get() = customSessionLabel?.takeIf { it.isNotBlank() } ?: preset.phaseLabel
 }
 
 data class TimerToastEvent(

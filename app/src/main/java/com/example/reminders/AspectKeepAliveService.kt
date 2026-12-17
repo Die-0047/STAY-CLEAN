@@ -87,8 +87,14 @@ class AspectKeepAliveService : Service() {
             while (isActive) {
                 try {
                     var prefs = prefsRepo.getSnapshot()
-                    keepAliveRequested = prefs.keepAliveEnabled
-                    if (!prefs.keepAliveEnabled) {
+                    val masterDisabled = com.example.shield.ShieldPreferencesRepository(applicationContext)
+                        .getSnapshot()
+                        .masterAppDisabled
+                    keepAliveRequested = prefs.keepAliveEnabled && !masterDisabled
+                    if (!prefs.keepAliveEnabled || masterDisabled) {
+                        if (masterDisabled && com.example.shield.AspectAdultDnsVpnService.isRunning.value) {
+                            com.example.shield.AspectAdultDnsVpnService.stop(applicationContext)
+                        }
                         stopRequestedByUser = true
                         _isRunning.value = false
                         ForegroundServiceNotificationManager.resetSignature()
@@ -147,6 +153,7 @@ class AspectKeepAliveService : Service() {
                         currentSlot = currentSlot,
                         streakCount = prefs.cachedStreakCount,
                         completedHabitsToday = prefs.cachedTodayCompletedHabits,
+                        totalHabitsToday = prefs.cachedTodayTotalHabits.coerceAtLeast(1),
                         freezeTokens = prefs.streakFreezeTokens,
                         shieldAutoBlockActive = isStudyOrNoScreen,
                         scheduleAlertsEnabled = prefs.scheduleTransitionAlertsEnabled
@@ -159,6 +166,19 @@ class AspectKeepAliveService : Service() {
                     // 7. Keep Home Screen Widget fresh every ~30s (every 2nd tick)
                     if (tickCounter % 2 == 0) {
                         AspectScheduleWidgetProvider.requestUpdateAll(applicationContext)
+                    }
+
+                    // 8. Intelligent 10-Min Time-Waste Detector & Random Check-In Sync
+                    val shieldRepo = com.example.shield.ShieldPreferencesRepository(applicationContext)
+                    val shieldCfg = shieldRepo.getSnapshot()
+                    val discRepo = com.example.discipline.DisciplineRepository(applicationContext)
+                    com.example.discipline.TimeWasteDetector.evaluateTick(
+                        context = applicationContext,
+                        shieldConfig = shieldCfg,
+                        disciplineRepo = discRepo
+                    )
+                    if (tickCounter == 0 || tickCounter % 8 == 0) {
+                        com.example.discipline.DisciplineCheckScheduler.scheduleNextRandomCheck(applicationContext)
                     }
                     tickCounter++
                 } catch (e: Exception) {

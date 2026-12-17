@@ -69,7 +69,8 @@ fun BackgroundProtectionCard(
     onToggleAutoStartOnBoot: (Boolean) -> Unit,
     onToggleScheduleTransitionAlerts: (Boolean) -> Unit,
     onTestScheduleTransitionAlert: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showBatteryRow: Boolean = true
 ) {
     val context = LocalContext.current
     val extras = LocalAspectColors.current
@@ -250,9 +251,10 @@ fun BackgroundProtectionCard(
                 }
             }
 
-            HorizontalDivider(color = extras.glassBorder)
+            if (showBatteryRow) {
+                HorizontalDivider(color = extras.glassBorder)
 
-            Row(
+                Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -306,6 +308,7 @@ fun BackgroundProtectionCard(
                         color = if (isUnrestrictedBattery) extras.emeraldAccent else extras.amberAccent
                     )
                 }
+            }
             }
         }
     }

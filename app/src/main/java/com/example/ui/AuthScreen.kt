@@ -116,7 +116,7 @@ fun AuthScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.aspect_tracker_logo_1796882008720),
+                            painter = painterResource(id = R.drawable.aspect_tracker_logo_stay_hard),
                             contentDescription = "Aspect Tracker Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

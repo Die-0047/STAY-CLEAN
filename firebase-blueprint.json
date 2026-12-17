@@ -11,8 +11,8 @@
         },
         "dayMode": {
           "type": "string",
-          "enum": ["weekday", "sunday"],
-          "description": "Currently selected schedule mode."
+          "enum": ["weekday", "sunday", "custom"],
+          "description": "Currently selected schedule mode (weekday, sunday, or custom)."
         },
         "themeMode": {
           "type": "string",
@@ -129,7 +129,7 @@
         },
         "dayMode": {
           "type": "string",
-          "enum": ["weekday", "sunday"],
+          "enum": ["weekday", "sunday", "custom"],
           "description": "Schedule mode this block belongs to."
         },
         "startTime": {

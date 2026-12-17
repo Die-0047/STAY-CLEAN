@@ -87,6 +87,7 @@ class PauseOverlayController(
         activeProfile: FocusModeProfile? = null,
         isStudyContext: Boolean = false,
         isBedtimeContext: Boolean = false,
+        isLowDopamineMode: Boolean = false,
         lectureGuardTopic: String? = null,
         onLectureContinue10m: (() -> Unit)? = null,
         onCloseApp: () -> Unit,
@@ -106,7 +107,8 @@ class PauseOverlayController(
             dailyOpenCount = dailyOpenCount,
             activeProfile = activeProfile,
             isStudyContext = isStudyContext,
-            isBedtimeContext = isBedtimeContext
+            isBedtimeContext = isBedtimeContext,
+            isLowDopamineMode = isLowDopamineMode
         )
 
         val themedContext = ContextThemeWrapper(hostContext, R.style.Theme_MyApplication)
@@ -151,7 +153,8 @@ class PauseOverlayController(
         val safeBg = preloadedBackground?.takeIf { !it.isRecycled }
         val usePhotoBg = safeBg != null &&
             config.overlayBackgroundMode != OverlayBackgroundStore.MODE_DEFAULT_MINT &&
-            !isBedtimeContext
+            !isBedtimeContext &&
+            !isLowDopamineMode
         if (usePhotoBg && safeBg != null) {
             bgImageView.setImageBitmap(safeBg)
             bgImageView.visibility = View.VISIBLE
@@ -159,7 +162,11 @@ class PauseOverlayController(
         } else {
             bgImageView.visibility = View.GONE
             rootView.setBackgroundColor(
-                if (presentation.palette.darkSurface) Color.parseColor("#04060D") else Color.parseColor("#090B10")
+                when {
+                    isLowDopamineMode -> Color.parseColor("#0B0805")
+                    presentation.palette.darkSurface -> Color.parseColor("#04060D")
+                    else -> Color.parseColor("#090B10")
+                }
             )
             scrimView.setBackgroundColor(Color.TRANSPARENT)
         }
@@ -178,7 +185,6 @@ class PauseOverlayController(
         val tvRecallQuestion = view.findViewById<TextView>(R.id.tv_recall_question)
         val tvRecallAnswer = view.findViewById<TextView>(R.id.tv_recall_answer)
         val btnRecallReveal = view.findViewById<Button>(R.id.btn_recall_reveal)
-        val btnEmergency1m = view.findViewById<Button>(R.id.btn_emergency_1m)
 
         val step2Container = view.findViewById<View>(R.id.step2_container)
         val llStep2Card = view.findViewById<LinearLayout>(R.id.ll_step2_card)
@@ -340,12 +346,6 @@ class PauseOverlayController(
             } else {
                 false
             }
-        }
-
-        // Quick 1-minute Emergency bypass on Step 1
-        btnEmergency1m.setOnClickListener {
-            dismiss()
-            onGrantAccess("Quick 1m Emergency", 1)
         }
 
         // Step 2 usage label & continue text
@@ -747,7 +747,8 @@ class PauseOverlayController(
         dailyOpenCount: Int,
         activeProfile: FocusModeProfile?,
         isStudyContext: Boolean,
-        isBedtimeContext: Boolean
+        isBedtimeContext: Boolean,
+        isLowDopamineMode: Boolean = false
     ): ResolvedBlockPresentation {
         var palette = config.activeBlockPalette()
         var iconKey = config.blockIconKey
@@ -815,6 +816,12 @@ class PauseOverlayController(
                     notice = "ESCALATING FRICTION \u2022 OPEN #$dailyOpenCount TODAY"
                 }
             }
+        }
+
+        // Low-Dopamine Bedtime / No-Screen Hour Amber Dimmer override
+        if (isLowDopamineMode) {
+            palette = LOW_DOPAMINE_AMBER_PALETTE
+            notice = notice?.let { "$it \u2022 AMBER DIMMER" } ?: "LOW-DOPAMINE AMBER DIMMER ACTIVE"
         }
 
         val symbol = when (iconKey) {
@@ -897,6 +904,17 @@ class PauseOverlayController(
             titleHex = 0xFFF8FAFC,
             buttonBgHex = 0xFF6366F1L,
             buttonTextHex = 0xFFFFFFFFL,
+            darkSurface = true
+        )
+
+        private val LOW_DOPAMINE_AMBER_PALETTE = BlockScreenPalette(
+            id = "low_dopamine_amber",
+            name = "Low-Dopamine Amber",
+            cardBgHex = 0xFF14100AL,
+            accentHex = 0xFFF59E0BL,
+            titleHex = 0xFFFDE68AL,
+            buttonBgHex = 0xFFD97706L,
+            buttonTextHex = 0xFF14100AL,
             darkSurface = true
         )
 

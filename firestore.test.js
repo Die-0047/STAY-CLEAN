@@ -128,12 +128,18 @@ test("Owner can create, read, and partially update tracker state; shadow/immutab
   await assertSucceeds(trackerRef.set(validTrackerPayload(ALICE_UID, created)));
   await assertSucceeds(trackerRef.get());
 
-  // Valid action: preferences update
+  // Valid action: preferences update (sunday and custom)
   await assertSucceeds(
     trackerRef.update({
       dayMode: "sunday",
       countdownTitle: "Board Exam",
       countdownDateIso: "2027-03-01",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    trackerRef.update({
+      dayMode: "custom",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -229,8 +235,26 @@ test("Owner can CRUD schedule blocks; invalid time format or extra @DocumentId '
     })
   );
 
+  // Valid action: switch to custom day mode & create custom schedule block
+  await assertSucceeds(
+    scheduleCol.doc("c1").set({
+      ...validScheduleBlockPayload(ALICE_UID, created),
+      dayMode: "custom",
+      title: "Extra Study Marathon Sprint",
+    })
+  );
+
+  // Invalid dayMode rejected
+  await assertFails(
+    scheduleCol.doc("c_bad").set({
+      ...validScheduleBlockPayload(ALICE_UID, created),
+      dayMode: "holiday",
+    })
+  );
+
   // Delete succeeds
   await assertSucceeds(scheduleCol.doc("w2").delete());
+  await assertSucceeds(scheduleCol.doc("c1").delete());
 });
 
 test("Owner can create, list, and delete scratch strokes; updates are denied", async () => {

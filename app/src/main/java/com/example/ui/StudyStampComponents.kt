@@ -3,7 +3,6 @@ package com.example.ui
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
@@ -13,8 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -72,12 +69,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -88,10 +85,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -183,19 +180,22 @@ private fun triggerStampThumpHaptic(context: Context) {
         }
         if (vibrator == null || !vibrator.hasVibrator()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(
-                VibrationEffect.createWaveform(longArrayOf(0L, 48L, 32L, 20L), intArrayOf(0, 230, 0, 120), -1)
-            )
+            val effect = if (vibrator.hasAmplitudeControl()) {
+                VibrationEffect.createWaveform(longArrayOf(0L, 40L, 24L, 18L), intArrayOf(0, 220, 0, 110), -1)
+            } else {
+                VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE)
+            }
+            vibrator.vibrate(effect)
         } else {
             @Suppress("DEPRECATION")
-            vibrator.vibrate(45L)
+            vibrator.vibrate(40L)
         }
     }
 }
 
 /**
- * Custom perforated postage stamp silhouette with semicircular notch cutouts
- * evenly distributed along all four sides.
+ * Custom perforated postage stamp silhouette built as a single direct perimeter Path
+ * (avoids expensive CPU PathOperation.Difference boolean ops).
  */
 class PerforatedPostageStampShape(
     private val holeRadiusDp: Dp = 4.dp,
@@ -206,49 +206,101 @@ class PerforatedPostageStampShape(
         layoutDirection: LayoutDirection,
         density: Density
     ): Outline {
-        val radius = with(density) { holeRadiusDp.toPx() }.coerceAtLeast(2f)
-        val spacing = with(density) { holeSpacingDp.toPx() }.coerceAtLeast(radius * 2.5f)
+        val w = size.width
+        val h = size.height
+        val radius = with(density) { holeRadiusDp.toPx() }.coerceAtLeast(1.5f)
+        val spacing = with(density) { holeSpacingDp.toPx() }.coerceAtLeast(radius * 2.6f)
 
-        val baseRect = Path().apply {
-            addRect(Rect(0f, 0f, size.width, size.height))
-        }
-        val holes = Path()
-
-        val hCount = ((size.width - spacing) / spacing).toInt().coerceAtLeast(2)
-        val hStep = size.width / (hCount + 1)
-        for (i in 1..hCount) {
-            val cx = i * hStep
-            holes.addOval(Rect(cx - radius, -radius, cx + radius, radius))
-            holes.addOval(Rect(cx - radius, size.height - radius, cx + radius, size.height + radius))
+        if (w <= radius * 4f || h <= radius * 4f) {
+            return Outline.Rectangle(Rect(0f, 0f, w, h))
         }
 
-        val vCount = ((size.height - spacing) / spacing).toInt().coerceAtLeast(2)
-        val vStep = size.height / (vCount + 1)
-        for (i in 1..vCount) {
-            val cy = i * vStep
-            holes.addOval(Rect(-radius, cy - radius, radius, cy + radius))
-            holes.addOval(Rect(size.width - radius, cy - radius, size.width + radius, cy + radius))
-        }
+        val hCount = ((w - spacing) / spacing).toInt().coerceIn(2, 24)
+        val hStep = w / (hCount + 1)
+        val vCount = ((h - spacing) / spacing).toInt().coerceIn(2, 24)
+        val vStep = h / (vCount + 1)
 
-        val stamped = Path().apply {
-            op(baseRect, holes, PathOperation.Difference)
+        val path = Path().apply {
+            moveTo(0f, 0f)
+
+            // Top edge (left -> right)
+            for (i in 1..hCount) {
+                val cx = i * hStep
+                lineTo((cx - radius).coerceAtLeast(0f), 0f)
+                arcTo(
+                    rect = Rect(cx - radius, -radius, cx + radius, radius),
+                    startAngleDegrees = 180f,
+                    sweepAngleDegrees = -180f,
+                    forceMoveTo = false
+                )
+            }
+            lineTo(w, 0f)
+
+            // Right edge (top -> bottom)
+            for (i in 1..vCount) {
+                val cy = i * vStep
+                lineTo(w, (cy - radius).coerceAtLeast(0f))
+                arcTo(
+                    rect = Rect(w - radius, cy - radius, w + radius, cy + radius),
+                    startAngleDegrees = 270f,
+                    sweepAngleDegrees = -180f,
+                    forceMoveTo = false
+                )
+            }
+            lineTo(w, h)
+
+            // Bottom edge (right -> left)
+            for (i in hCount downTo 1) {
+                val cx = i * hStep
+                lineTo((cx + radius).coerceAtMost(w), h)
+                arcTo(
+                    rect = Rect(cx - radius, h - radius, cx + radius, h + radius),
+                    startAngleDegrees = 0f,
+                    sweepAngleDegrees = -180f,
+                    forceMoveTo = false
+                )
+            }
+            lineTo(0f, h)
+
+            // Left edge (bottom -> top)
+            for (i in vCount downTo 1) {
+                val cy = i * vStep
+                lineTo(0f, (cy + radius).coerceAtMost(h))
+                arcTo(
+                    rect = Rect(-radius, cy - radius, radius, cy + radius),
+                    startAngleDegrees = 90f,
+                    sweepAngleDegrees = -180f,
+                    forceMoveTo = false
+                )
+            }
+            close()
         }
-        return Outline.Generic(stamped)
+        return Outline.Generic(path)
     }
 }
 
 @Composable
-fun rememberStampImageBitmap(fileName: String, maxDim: Int = 540): ImageBitmap? {
+fun rememberStampImageBitmap(
+    fileName: String,
+    maxDim: Int = 540,
+    deferDecode: Boolean = false
+): ImageBitmap? {
     val context = LocalContext.current
-    var bitmap by remember(fileName, maxDim) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(fileName, maxDim) {
-        bitmap = if (fileName.isBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                StudyStampPhotoStore.loadStampBitmap(context, fileName, maxDim)?.asImageBitmap()
-            }
+    var bitmap by remember(fileName, maxDim) {
+        mutableStateOf(
+            if (fileName.isBlank()) null
+            else StudyStampPhotoStore.getCachedStampBitmap(fileName, maxDim)?.asImageBitmap()
+        )
+    }
+    LaunchedEffect(fileName, maxDim, deferDecode) {
+        if (fileName.isBlank()) {
+            bitmap = null
+            return@LaunchedEffect
         }
+        if (bitmap != null) return@LaunchedEffect
+        if (deferDecode) return@LaunchedEffect
+        val loaded = StudyStampPhotoStore.loadStampBitmapAsync(context, fileName, maxDim)
+        bitmap = loaded?.asImageBitmap()
     }
     return bitmap
 }
@@ -262,18 +314,7 @@ fun rememberPreviewUriBitmap(uri: Uri?): ImageBitmap? {
             null
         } else {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    val resolver = context.contentResolver
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                    var sample = 1
-                    while (bounds.outWidth / sample > 900 || bounds.outHeight / sample > 900) {
-                        sample *= 2
-                    }
-                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-                        ?.asImageBitmap()
-                }.getOrNull()
+                StudyStampPhotoStore.loadPreviewBitmap(context, uri, maxDim = 540)?.asImageBitmap()
             }
         }
     }
@@ -309,25 +350,37 @@ fun PerforatedPostageStampCard(
     photoFilter: StampPhotoFilter = StampPhotoFilter.ORIGINAL,
     inkColor: StampInkColor = StampInkColor.CRIMSON,
     timestampLabel: String? = null,
+    isGoldenSeal: Boolean = false,
     onDelete: (() -> Unit)? = null
 ) {
     val shape = remember { PerforatedPostageStampShape(holeRadiusDp = 4.5.dp, holeSpacingDp = 14.dp) }
     val (dayMonth, year) = remember(dateIso) { formatPostmarkDate(dateIso) }
-    val sealColor = remember(inkColor) { Color(inkColor.colorHex) }
+    val sealColor = remember(inkColor, isGoldenSeal) {
+        if (isGoldenSeal) Color(0xFFB45309) else Color(inkColor.colorHex)
+    }
     val subjectColor = remember(subject) { Color(subjectAccentHex(subject)) }
     val imageColorFilter = remember(photoFilter) { stampPhotoColorFilter(photoFilter) }
 
     Box(
         modifier = modifier
-            .shadow(elevation = 6.dp, shape = shape, clip = false)
+            .shadow(elevation = 4.dp, shape = RoundedCornerShape(4.dp), clip = false)
             .clip(shape)
-            .background(StampPaperColor)
+            .background(if (isGoldenSeal) Color(0xFFFEF3C7) else StampPaperColor)
+            .metallicFoilSheen(
+                enabled = isGoldenSeal,
+                cornerRadius = 4.dp,
+                intensity = 0.46f
+            )
             .padding(11.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, StampPaperBorder, RoundedCornerShape(4.dp))
+                .border(
+                    width = if (isGoldenSeal) 2.dp else 1.dp,
+                    color = if (isGoldenSeal) Color(0xFFD97706) else StampPaperBorder,
+                    shape = RoundedCornerShape(4.dp)
+                )
         ) {
             // Color-coded subject corner triangle stripe at top-left
             Canvas(
@@ -357,11 +410,11 @@ fun PerforatedPostageStampCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "ASPECT STUDY POST",
+                        text = if (isGoldenSeal) "★ 2X GOLDEN DESK SEAL" else "ASPECT STUDY POST",
                         fontSize = 9.sp,
-                        letterSpacing = 1.4.sp,
+                        letterSpacing = 1.3.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = StampInkMuted,
+                        color = if (isGoldenSeal) Color(0xFFB45309) else StampInkMuted,
                         modifier = Modifier.padding(start = 10.dp)
                     )
                     Row(
@@ -859,6 +912,7 @@ fun SnapStudyStampDialog(
     completedSessionLabel: String?,
     initialSubject: String? = null,
     initialChapterTag: String? = null,
+    isGoldenSealEarned: Boolean = false,
     onSaveStamp: (
         photoUri: Uri,
         durationMinutes: Int,
@@ -875,9 +929,13 @@ fun SnapStudyStampDialog(
     val scope = rememberCoroutineScope()
     val extras = LocalAspectColors.current
 
-    var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var cameraDeniedHint by remember { mutableStateOf(false) }
+    var selectedPhotoUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var photoHintMessage by remember { mutableStateOf<String?>(null) }
+
+    val selectedPhotoUri = remember(selectedPhotoUriString) {
+        selectedPhotoUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
 
     var selectedDuration by remember(initialDurationMinutes) {
         mutableIntStateOf((initialDurationMinutes ?: 50).coerceIn(5, 300))
@@ -890,9 +948,11 @@ fun SnapStudyStampDialog(
     }
     var noteDraft by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(StampPhotoFilter.WARM_FILM) }
-    var selectedInkColor by remember { mutableStateOf(StampInkColor.CRIMSON) }
+    var selectedInkColor by remember(isGoldenSealEarned) {
+        mutableStateOf(if (isGoldenSealEarned) StampInkColor.GOLD_FOIL else StampInkColor.CRIMSON)
+    }
 
-    // Ink Press tactile animation states
+    // Ink Press tactile animation states (driven purely via GPU graphicsLayer)
     var isStamping by remember { mutableStateOf(false) }
     val stampScale = remember { Animatable(1f) }
     val stampTilt = remember { Animatable(0f) }
@@ -904,17 +964,23 @@ fun SnapStudyStampDialog(
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        if (success && pendingCameraUri != null) {
-            selectedPhotoUri = pendingCameraUri
-            cameraDeniedHint = false
+        val captured = pendingCameraUriString
+        if (success && !captured.isNullOrBlank()) {
+            selectedPhotoUriString = captured
+            photoHintMessage = null
         }
     }
 
     fun launchCameraCapture() {
         val uri = StudyStampPhotoStore.createTempCaptureUri(context)
-        if (uri != null) {
-            pendingCameraUri = uri
-            takePictureLauncher.launch(uri)
+        if (uri == null) {
+            photoHintMessage = "Could not prepare camera file. Try Choose Photo instead."
+            return
+        }
+        pendingCameraUriString = uri.toString()
+        val launched = runCatching { takePictureLauncher.launch(uri) }.isSuccess
+        if (!launched) {
+            photoHintMessage = "No camera app available right now. Use Choose Photo instead."
         }
     }
 
@@ -922,10 +988,10 @@ fun SnapStudyStampDialog(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            cameraDeniedHint = false
+            photoHintMessage = null
             launchCameraCapture()
         } else {
-            cameraDeniedHint = true
+            photoHintMessage = "Camera access was declined. You can still pick a desk photo with Choose Photo."
         }
     }
 
@@ -934,8 +1000,8 @@ fun SnapStudyStampDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            selectedPhotoUri = uri
-            cameraDeniedHint = false
+            selectedPhotoUriString = uri.toString()
+            photoHintMessage = null
         }
     }
 
@@ -1033,7 +1099,7 @@ fun SnapStudyStampDialog(
                     }
                 }
 
-                // Live Perforated Postage Stamp Preview with Tactile Ink-Press Animation
+                // Live Perforated Postage Stamp Preview with GPU-Accelerated Tactile Ink-Press Animation
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
@@ -1041,8 +1107,11 @@ fun SnapStudyStampDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.84f)
-                            .scale(stampScale.value)
-                            .rotate(stampTilt.value),
+                            .graphicsLayer {
+                                scaleX = stampScale.value
+                                scaleY = stampScale.value
+                                rotationZ = stampTilt.value
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         PerforatedPostageStampCard(
@@ -1054,29 +1123,28 @@ fun SnapStudyStampDialog(
                             bitmap = previewBitmap,
                             photoFilter = selectedFilter,
                             inkColor = selectedInkColor,
+                            isGoldenSeal = isGoldenSealEarned,
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // Celebratory Ink-Press Overlay Ring on Save
-                        if (inkFlashAlpha.value > 0.02f) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(selectedInkColor.colorHex).copy(alpha = 0.18f * inkFlashAlpha.value),
-                                border = BorderStroke(
-                                    3.dp,
-                                    Color(selectedInkColor.colorHex).copy(alpha = inkFlashAlpha.value)
-                                ),
-                                modifier = Modifier.rotate(-10f)
-                            ) {
-                                Text(
-                                    text = "STAMPED!",
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Black,
-                                    letterSpacing = 2.4.sp,
-                                    color = Color(selectedInkColor.colorHex).copy(alpha = inkFlashAlpha.value),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                                )
+                        // Celebratory Ink-Press Overlay Ring on Save (animated on GPU layer)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(selectedInkColor.colorHex).copy(alpha = 0.18f),
+                            border = BorderStroke(3.dp, Color(selectedInkColor.colorHex)),
+                            modifier = Modifier.graphicsLayer {
+                                alpha = inkFlashAlpha.value
+                                rotationZ = -10f
                             }
+                        ) {
+                            Text(
+                                text = "STAMPED!",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 2.4.sp,
+                                color = Color(selectedInkColor.colorHex),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
@@ -1095,7 +1163,11 @@ fun SnapStudyStampDialog(
                             if (hasCam) {
                                 launchCameraCapture()
                             } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                runCatching {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }.onFailure {
+                                    photoHintMessage = "Could not request camera permission. Try Choose Photo."
+                                }
                             }
                         },
                         enabled = !isStamping,
@@ -1119,9 +1191,14 @@ fun SnapStudyStampDialog(
 
                     OutlinedButton(
                         onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            val launched = runCatching {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }.isSuccess
+                            if (!launched) {
+                                photoHintMessage = "Photo picker is unavailable on this device."
+                            }
                         },
                         enabled = !isStamping,
                         shape = RoundedCornerShape(12.dp),
@@ -1145,9 +1222,9 @@ fun SnapStudyStampDialog(
                     }
                 }
 
-                if (cameraDeniedHint) {
+                photoHintMessage?.let { hint ->
                     Text(
-                        text = "Camera access was declined. You can still pick a desk photo with Choose Photo.",
+                        text = hint,
                         style = MaterialTheme.typography.bodySmall,
                         color = extras.amberAccent
                     )
@@ -1423,38 +1500,45 @@ fun SnapStudyStampDialog(
                     )
                 }
 
-                // Save CTA with Tactile Stamp-Press Animation & Haptic Thump
+                // Save CTA with Crisp GPU Stamp-Press Animation & Haptic Thump
                 Button(
                     onClick = {
                         val photo = selectedPhotoUri ?: return@Button
                         if (isStamping) return@Button
                         isStamping = true
+
+                        // Start saving immediately in the background so there is zero wait after animation
+                        onSaveStamp(
+                            photo,
+                            selectedDuration,
+                            selectedSubject,
+                            chapterTagDraft.trim(),
+                            noteDraft.trim(),
+                            selectedFilter.id,
+                            selectedInkColor.id
+                        )
+
                         scope.launch {
-                            // Lift stamp slightly -> slam down with haptic thump -> spring settle
-                            stampScale.animateTo(1.12f, animationSpec = tween(110))
-                            stampTilt.animateTo(-4f, animationSpec = tween(70))
+                            // Crisp ~260ms GPU thump animation
+                            val liftJob = launch { stampScale.animateTo(1.06f, animationSpec = tween(65)) }
+                            val tiltJob = launch { stampTilt.animateTo(-3f, animationSpec = tween(65)) }
+                            liftJob.join()
+                            tiltJob.join()
+
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             triggerStampThumpHaptic(context)
-                            stampScale.animateTo(0.93f, animationSpec = tween(75))
-                            inkFlashAlpha.animateTo(1f, animationSpec = tween(80))
-                            stampScale.animateTo(
-                                1.0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium
-                                )
-                            )
-                            stampTilt.animateTo(0f, animationSpec = tween(120))
-                            delay(240L)
-                            onSaveStamp(
-                                photo,
-                                selectedDuration,
-                                selectedSubject,
-                                chapterTagDraft.trim(),
-                                noteDraft.trim(),
-                                selectedFilter.id,
-                                selectedInkColor.id
-                            )
+
+                            val slamJob = launch { stampScale.animateTo(0.95f, animationSpec = tween(70)) }
+                            val flashJob = launch { inkFlashAlpha.animateTo(1f, animationSpec = tween(70)) }
+                            slamJob.join()
+                            flashJob.join()
+
+                            val settleScale = launch { stampScale.animateTo(1.0f, animationSpec = tween(110)) }
+                            val settleTilt = launch { stampTilt.animateTo(0f, animationSpec = tween(110)) }
+                            settleScale.join()
+                            settleTilt.join()
+
+                            delay(50L)
                             onDismiss()
                         }
                     },

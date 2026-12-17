@@ -6,9 +6,14 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +33,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -46,6 +52,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -57,23 +65,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CustomDailyReminder
 import com.example.data.DevicePreferences
 import com.example.data.SoundOption
 import com.example.data.StudyStamp
 import com.example.data.TimerPreset
-import com.example.data.formatTimerMMSS
+import androidx.compose.material.icons.filled.ScreenLockPortrait
+import androidx.compose.material.icons.filled.Stars
 import com.example.timer.AmbientSoundscape
 import com.example.timer.AmbientSoundscapePlayer
 import com.example.timer.FocusTimerState
+import com.example.timer.PhoneDownDeskState
 import com.example.timer.SoundAlertPlayer
 import com.example.timer.TimerPhase
 import com.example.ui.theme.LocalAspectColors
@@ -87,6 +97,7 @@ fun TimerTab(
     eyeRestEnabled: Boolean,
     devicePrefs: DevicePreferences,
     onSelectPreset: (TimerPreset) -> Unit,
+    onSetCustomDurationMinutes: (Int) -> Unit = {},
     onStartOrPause: () -> Unit,
     onReset: () -> Unit,
     onToggleEyeRest: () -> Unit,
@@ -104,6 +115,7 @@ fun TimerTab(
     onToggleScheduleTransitionAlerts: (Boolean) -> Unit,
     onTestScheduleTransitionAlert: () -> Unit,
     onSelectAmbientSoundscape: (String) -> Unit,
+    onChangeAmbientVolume: (Float) -> Unit = {},
     onTestSoundAlert: () -> Unit,
     studyStamps: List<StudyStamp> = emptyList(),
     habitStreakDays: Long = 0L,
@@ -112,10 +124,14 @@ fun TimerTab(
     onOpenStampBook: () -> Unit = {},
     onOpenReflection: (() -> Unit)? = null,
     onTriggerPanicLock: () -> Unit = {},
-    onOpenBoardSimulator: () -> Unit = {}
+    onOpenBoardSimulator: () -> Unit = {},
+    phoneDownDeskModeEnabled: Boolean = true,
+    phoneDownState: PhoneDownDeskState = PhoneDownDeskState(),
+    onTogglePhoneDownDeskMode: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val extras = LocalAspectColors.current
+    val ambientPlayerState by AmbientSoundscapePlayer.state.collectAsStateWithLifecycle()
     var showAddReminderDialog by remember { mutableStateOf(false) }
 
     // Zero-permission Storage Access Framework Audio Picker (Google Play policy compliant)
@@ -137,46 +153,31 @@ fun TimerTab(
         }
     }
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = timerState.progress,
-        label = "timerRingProgress"
-    )
-
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // 1-Tap Panic Lock Rescue + 3-Hr CBSE Board Paper Simulator Strip
+        // Hold-to-Seal Panic Lock Rescue + 3-Hr CBSE Board Paper Simulator Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
-                onClick = onTriggerPanicLock,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = extras.roseAccent,
-                    contentColor = Slate950
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("timer_panic_lock_button")
-            ) {
-                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Panic Lock 30m",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            HoldToSealButton(
+                label = "Panic Lock 30m",
+                holdingPrompt = "Sealing Shield...",
+                accentColor = extras.roseAccent,
+                contentColor = Slate950,
+                icon = Icons.Default.Lock,
+                testTagName = "timer_panic_lock_button",
+                onSealed = onTriggerPanicLock,
+                modifier = Modifier.weight(1.1f)
+            )
 
             OutlinedButton(
                 onClick = onOpenBoardSimulator,
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.2.dp, extras.amberAccent.copy(alpha = 0.7f)),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(0.9f)
                     .testTag("timer_board_simulator_button")
             ) {
                 Icon(
@@ -234,54 +235,11 @@ fun TimerTab(
                     }
                 }
 
-                // Circular Progress Ring + Tabular Countdown
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(216.dp)
-                ) {
-                    val trackColor = extras.glassBorder
-                    val activeColor = if (timerState.phase == TimerPhase.WORK) extras.cyanAccent else extras.amberAccent
-                    Canvas(modifier = Modifier.size(204.dp)) {
-                        drawArc(
-                            color = trackColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                        drawArc(
-                            color = activeColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f * animatedProgress,
-                            useCenter = false,
-                            style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    ) {
-                        Text(
-                            text = if (timerState.phase == TimerPhase.WORK) {
-                                timerState.preset.phaseLabel.uppercase()
-                            } else {
-                                "BREAK / BLIND RECALL"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = extras.amberAccent,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = formatTimerMMSS(timerState.secondsLeft),
-                            style = MaterialTheme.typography.displayLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("timer_display_text")
-                        )
-                    }
-                }
+                // Interactive Rotary Brass / Neon Focus Dial (5–180m in 5m steps; locked live arc while running)
+                RadialFocusDial(
+                    timerState = timerState,
+                    onDurationMinutesChanged = onSetCustomDurationMinutes
+                )
 
                 Text(
                     text = timerState.preset.subtitle,
@@ -334,25 +292,14 @@ fun TimerTab(
             }
         }
 
-        // Study Stamp Book & Quick Snap Card
-        StudyStampEntryCard(
-            stamps = studyStamps,
-            habitStreakDays = habitStreakDays,
-            hasTodayReflection = hasTodayReflection,
-            onSnapStamp = onSnapStudyStamp,
-            onOpenStampBook = onOpenStampBook,
-            onOpenReflection = onOpenReflection,
-            testTagPrefix = "timer_stamp"
-        )
-
-        // Ambient Focus Soundscape Card (Soft Rain, Brown Noise, Study Hum)
+        // Phone-Down Desk Mode (Golden 2x Stamp) Accelerometer Card
         GlassCard(
+            activeGlow = phoneDownDeskModeEnabled && (phoneDownState.isFaceDown || phoneDownState.goldenSealEarned),
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("ambient_soundscape_card")
+                .testTag("phone_down_desk_mode_card")
         ) {
-            val activeScape = AmbientSoundscape.fromId(devicePrefs.ambientSoundscapeId)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -364,73 +311,336 @@ fun TimerTab(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Spa,
+                            imageVector = if (phoneDownState.goldenSealEarned) Icons.Default.Stars else Icons.Default.ScreenLockPortrait,
                             contentDescription = null,
-                            tint = extras.emeraldAccent,
+                            tint = extras.amberAccent,
                             modifier = Modifier.size(20.dp)
                         )
                         Column {
                             Text(
-                                text = "Ambient Focus Soundscape",
-                                style = MaterialTheme.typography.titleMedium
+                                text = "Phone-Down Desk Mode (2x Gold Seal)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Auto-plays during Focus work blocks & stops for break alerts",
+                                text = when {
+                                    !phoneDownDeskModeEnabled -> "Turn on to earn Golden Seal Study Stamps by flipping phone face-down"
+                                    !phoneDownState.sensorAvailable -> "Accelerometer not available on this device"
+                                    phoneDownState.goldenSealEarned -> "★ Golden 2x Seal unlocked for this block! (${phoneDownState.faceDownSeconds}s face-down)"
+                                    phoneDownState.isFaceDown -> "Face-down detected (${phoneDownState.faceDownSeconds}s) • Keep studying!"
+                                    phoneDownState.goldenBonusPaused -> "Golden bonus paused (picked up ${phoneDownState.pickupInterruptions}x) — place face-down to resume"
+                                    timerState.running -> "Flip phone face-down on your desk for 30s+ to earn a Golden Seal!"
+                                    else -> "Start timer & flip phone face-down on your desk for a Golden 2x Stamp"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (phoneDownState.goldenSealEarned || phoneDownState.isFaceDown) {
+                                    extras.amberAccent
+                                } else {
+                                    extras.mutedText
+                                }
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = phoneDownDeskModeEnabled,
+                        onCheckedChange = onTogglePhoneDownDeskMode,
+                        colors = SwitchDefaults.colors(checkedTrackColor = extras.amberAccent),
+                        modifier = Modifier.testTag("phone_down_mode_switch")
+                    )
+                }
+            }
+        }
+
+        // Study Stamp Book & Quick Snap Card
+        StudyStampEntryCard(
+            stamps = studyStamps,
+            habitStreakDays = habitStreakDays,
+            hasTodayReflection = hasTodayReflection,
+            onSnapStamp = onSnapStudyStamp,
+            onOpenStampBook = onOpenStampBook,
+            onOpenReflection = onOpenReflection,
+            testTagPrefix = "timer_stamp"
+        )
+
+        // Built-in Ambient Study Sound Generator (Lo-Fi Beats, White Noise, Soft Rain, Brown Noise, Study Hum)
+        val activeScape = AmbientSoundscape.fromId(devicePrefs.ambientSoundscapeId)
+        val isGeneratorPlaying = ambientPlayerState.isPlaying && ambientPlayerState.activeSoundscape != AmbientSoundscape.OFF
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ambient_soundscape_card"),
+            activeGlow = isGeneratorPlaying
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (isGeneratorPlaying) Icons.Default.GraphicEq else Icons.Default.Spa,
+                            contentDescription = null,
+                            tint = extras.emeraldAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Ambient Study Sound",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isGeneratorPlaying) {
+                                        extras.emeraldAccent.copy(alpha = 0.20f)
+                                    } else {
+                                        extras.inputSurface
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isGeneratorPlaying) extras.emeraldAccent.copy(alpha = 0.55f) else extras.glassBorder
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (isGeneratorPlaying) {
+                                            "LIVE • ${ambientPlayerState.activeSoundscape.label.uppercase()}"
+                                        } else {
+                                            "SYNTH READY"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isGeneratorPlaying) extras.emeraldAccent else extras.mutedText,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Built-in real-time Lo-Fi Beats & White Noise generator • auto-plays with Focus Timer",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = extras.mutedText
                             )
                         }
                     }
-                    Row {
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { AmbientSoundscapePlayer.start(activeScape) },
-                            enabled = activeScape != AmbientSoundscape.OFF,
+                            onClick = {
+                                if (isGeneratorPlaying) {
+                                    AmbientSoundscapePlayer.stop()
+                                } else {
+                                    val target = if (activeScape == AmbientSoundscape.OFF) {
+                                        onSelectAmbientSoundscape(AmbientSoundscape.LOFI_BEATS.id)
+                                        AmbientSoundscape.LOFI_BEATS
+                                    } else {
+                                        activeScape
+                                    }
+                                    AmbientSoundscapePlayer.start(target, volume = devicePrefs.ambientVolume)
+                                }
+                            },
                             modifier = Modifier.testTag("preview_ambient_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.VolumeUp,
-                                contentDescription = "Preview ambient soundscape",
-                                tint = if (activeScape != AmbientSoundscape.OFF) extras.emeraldAccent else extras.mutedText
+                                imageVector = if (isGeneratorPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isGeneratorPlaying) "Pause study sound" else "Play study sound",
+                                tint = extras.emeraldAccent
                             )
                         }
-                        IconButton(
-                            onClick = { AmbientSoundscapePlayer.stop() },
-                            modifier = Modifier.testTag("stop_ambient_button")
+                        if (isGeneratorPlaying) {
+                            IconButton(
+                                onClick = { AmbientSoundscapePlayer.stop() },
+                                modifier = Modifier.testTag("stop_ambient_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = "Stop study sound",
+                                    tint = extras.roseAccent
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = isGeneratorPlaying) {
+                    val eqTransition = rememberInfiniteTransition(label = "study_sound_eq")
+                    val eqBar1 by eqTransition.animateFloat(
+                        initialValue = 0.25f,
+                        targetValue = 0.95f,
+                        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+                        label = "eq1"
+                    )
+                    val eqBar2 by eqTransition.animateFloat(
+                        initialValue = 0.85f,
+                        targetValue = 0.30f,
+                        animationSpec = infiniteRepeatable(tween(340), RepeatMode.Reverse),
+                        label = "eq2"
+                    )
+                    val eqBar3 by eqTransition.animateFloat(
+                        initialValue = 0.35f,
+                        targetValue = 1.0f,
+                        animationSpec = infiniteRepeatable(tween(510), RepeatMode.Reverse),
+                        label = "eq3"
+                    )
+                    val eqBar4 by eqTransition.animateFloat(
+                        initialValue = 0.70f,
+                        targetValue = 0.20f,
+                        animationSpec = infiniteRepeatable(tween(390), RepeatMode.Reverse),
+                        label = "eq4"
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = extras.emeraldAccent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, extras.emeraldAccent.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Stop,
-                                contentDescription = "Stop ambient soundscape",
-                                tint = extras.mutedText
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.height(18.dp)
+                            ) {
+                                listOf(eqBar1, eqBar2, eqBar3, eqBar4, eqBar2).forEach { frac ->
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height((18f * frac).dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(extras.emeraldAccent)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Generating ${ambientPlayerState.activeSoundscape.label} (${ambientPlayerState.activeSoundscape.subtitle})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extras.emeraldAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 10.dp)
                             )
                         }
                     }
                 }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                // Sound Mode Grid (2 columns on compact screens)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AmbientSoundscape.entries.chunked(2).forEach { rowItems ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            rowItems.forEach { scape ->
+                                val selected = activeScape == scape
+                                Surface(
+                                    onClick = { onSelectAmbientSoundscape(scape.id) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) extras.emeraldAccent.copy(alpha = 0.18f) else extras.inputSurface,
+                                    border = BorderStroke(
+                                        if (selected) 1.5.dp else 1.dp,
+                                        if (selected) extras.emeraldAccent else extras.glassBorder
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("ambient_chip_${scape.id}")
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = scape.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (selected) extras.emeraldAccent else MaterialTheme.colorScheme.onSurface,
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (scape.badge.isNotBlank()) {
+                                                Text(
+                                                    text = scape.badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) extras.emeraldAccent else extras.mutedText,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = scape.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extras.mutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // Live Volume Slider
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = extras.inputSurface,
+                    border = BorderStroke(1.dp, extras.glassBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    AmbientSoundscape.entries.forEach { scape ->
-                        val selected = activeScape == scape
-                        Surface(
-                            onClick = { onSelectAmbientSoundscape(scape.id) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) extras.emeraldAccent.copy(alpha = 0.2f) else extras.inputSurface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) extras.emeraldAccent else extras.glassBorder
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VolumeUp,
+                            contentDescription = "Generator Volume",
+                            tint = extras.emeraldAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Slider(
+                            value = devicePrefs.ambientVolume,
+                            onValueChange = onChangeAmbientVolume,
+                            valueRange = 0.05f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = extras.emeraldAccent,
+                                activeTrackColor = extras.emeraldAccent,
+                                inactiveTrackColor = extras.glassBorder
                             ),
-                            modifier = Modifier.testTag("ambient_chip_${scape.id}")
-                        ) {
-                            Text(
-                                text = scape.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) extras.emeraldAccent else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ambient_volume_slider")
+                        )
+                        Text(
+                            text = "${(devicePrefs.ambientVolume * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = extras.emeraldAccent,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -696,16 +906,6 @@ fun TimerTab(
                 }
             }
         }
-
-        BackgroundProtectionCard(
-            keepAliveEnabled = devicePrefs.keepAliveEnabled,
-            autoStartOnBootEnabled = devicePrefs.autoStartOnBootEnabled,
-            scheduleTransitionAlertsEnabled = devicePrefs.scheduleTransitionAlertsEnabled,
-            onToggleKeepAlive = onToggleKeepAlive,
-            onToggleAutoStartOnBoot = onToggleAutoStartOnBoot,
-            onToggleScheduleTransitionAlerts = onToggleScheduleTransitionAlerts,
-            onTestScheduleTransitionAlert = onTestScheduleTransitionAlert
-        )
     }
 
     if (showAddReminderDialog) {

@@ -28,6 +28,9 @@ object ReminderChannels {
     const val CHANNEL_DAILY_REMINDERS = "aspect_daily_reminders"
     const val CHANNEL_SCHEDULE_TRANSITIONS = "aspect_schedule_transitions"
     const val CHANNEL_SHIELD_ALERTS = "aspect_shield_alerts"
+    const val CHANNEL_DISCIPLINE_CHECK = "aspect_discipline_checkin"
+    const val CHANNEL_TIME_WASTE = "aspect_time_waste_alerts"
+    const val CHANNEL_ALARM_RING = "aspect_alarm_ring_v1"
 
     fun ensureCreated(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -89,12 +92,43 @@ object ReminderChannels {
             enableVibration(true)
         }
 
+        val checkIn = NotificationChannel(
+            CHANNEL_DISCIPLINE_CHECK,
+            "AI Discipline Check-Ins",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Randomized mindful check-ins asking what you are doing right now."
+            enableVibration(true)
+        }
+
+        val timeWaste = NotificationChannel(
+            CHANNEL_TIME_WASTE,
+            "10-Min Time-Waste Detector",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Alerts when continuous non-productive screen use crosses 10 minutes."
+            enableVibration(true)
+        }
+
+        val alarmRing = NotificationChannel(
+            CHANNEL_ALARM_RING,
+            "Wake-Up Alarm Ring",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Full-screen wake-up alarm alerts with interactive dismiss missions."
+            setSound(null, null)
+            enableVibration(false)
+        }
+
         manager.createNotificationChannel(ongoing)
         manager.createNotificationChannel(keepAlive)
         manager.createNotificationChannel(alerts)
         manager.createNotificationChannel(daily)
         manager.createNotificationChannel(scheduleTransitions)
         manager.createNotificationChannel(shield)
+        manager.createNotificationChannel(checkIn)
+        manager.createNotificationChannel(timeWaste)
+        manager.createNotificationChannel(alarmRing)
     }
 }
 
@@ -350,6 +384,13 @@ class ReminderBootReceiver : BroadcastReceiver() {
                 if (shouldStartKeepAlive) {
                     AspectKeepAliveService.start(context)
                 }
+                com.example.discipline.DisciplineCheckScheduler.scheduleNextRandomCheck(context)
+                val alarmStore = com.example.alarm.DeviceAlarmStore(context)
+                com.example.alarm.AlarmScheduler.syncAllAlarms(
+                    context = context,
+                    alarms = alarmStore.getAlarmsSnapshot(),
+                    sleepGoal = alarmStore.getSleepGoalSnapshot()
+                )
                 com.example.timer.FocusTimerService.restoreIfRunning(context)
             } finally {
                 pendingResult.finish()

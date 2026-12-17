@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/aspect_tracker_logo_1796882008720"
+        android:drawable="@drawable/aspect_tracker_logo_stay_hard"
         android:gravity="center" />
 </layer-list>

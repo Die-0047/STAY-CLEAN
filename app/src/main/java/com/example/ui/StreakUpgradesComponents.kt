@@ -77,7 +77,7 @@ fun StreakFreezeCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Auto-protects your streak if you miss a day (<4/6 habits)",
+                            text = "Auto-protects your streak if you miss your daily habit threshold",
                             style = MaterialTheme.typography.bodySmall,
                             color = extras.mutedText
                         )

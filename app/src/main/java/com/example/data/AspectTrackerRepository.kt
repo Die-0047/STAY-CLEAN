@@ -228,7 +228,7 @@ class AspectTrackerRepository(
             val uid = requireSignedInUser(userId)
             val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
             if (dayMode != null) {
-                require(dayMode in listOf("weekday", "sunday")) { "Invalid dayMode" }
+                require(dayMode in listOf("weekday", "sunday", "custom")) { "Invalid dayMode" }
                 updates["dayMode"] = dayMode
             }
             if (themeMode != null) {
@@ -314,7 +314,7 @@ class AspectTrackerRepository(
             val cleanTitle = title.trim().take(100)
             require(cleanTitle.isNotEmpty()) { "Activity title is required" }
             require(isValidHHmm(startTime) && isValidHHmm(endTime)) { "Use 24-hour HH:mm times" }
-            require(dayMode in listOf("weekday", "sunday")) { "Invalid day mode" }
+            require(dayMode in listOf("weekday", "sunday", "custom")) { "Invalid day mode" }
             require(blockType in listOf("routine", "study", "break", "games", "noscreen", "workout", "sleep")) {
                 "Invalid block type"
             }
@@ -375,10 +375,15 @@ class AspectTrackerRepository(
         }
     }
 
-    suspend fun resetScheduleForDayMode(userId: String, dayMode: String): Result<Unit> {
+    suspend fun resetScheduleForDayMode(
+        userId: String,
+        dayMode: String,
+        customPreset: CustomDayPreset = CustomDayPreset.EXTRA_STUDY
+    ): Result<Unit> {
         val path = "users/$userId/schedule"
         return try {
             val uid = requireSignedInUser(userId)
+            require(dayMode in listOf("weekday", "sunday", "custom")) { "Invalid day mode" }
             val snapshot = scheduleColRef(uid).get().await()
             val deleteBatch = db.batch()
             snapshot.documents
@@ -386,7 +391,14 @@ class AspectTrackerRepository(
                 .forEach { deleteBatch.delete(it.reference) }
             deleteBatch.commit().await()
 
-            val defaults = if (dayMode == "sunday") DefaultSchedules.sunday else DefaultSchedules.weekday
+            val defaults = when (dayMode) {
+                "sunday" -> DefaultSchedules.sunday
+                "custom" -> when (customPreset) {
+                    CustomDayPreset.REST_DAY -> DefaultSchedules.customRestDay
+                    else -> DefaultSchedules.customExtraStudy
+                }
+                else -> DefaultSchedules.weekday
+            }
             seedDefaultBlocks(uid, defaults)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -405,7 +417,7 @@ class AspectTrackerRepository(
         val path = "users/$userId/schedule"
         return try {
             val uid = requireSignedInUser(userId)
-            require(dayMode in listOf("weekday", "sunday")) { "Invalid day mode" }
+            require(dayMode in listOf("weekday", "sunday", "custom")) { "Invalid day mode" }
             require(blocks.isNotEmpty()) { "Rebalanced schedule cannot be empty" }
 
             val snapshot = scheduleColRef(uid).get().await()

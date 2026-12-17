@@ -6,10 +6,10 @@ import java.util.Calendar
 import java.util.Locale
 
 enum class ShieldSubTab(val label: String) {
-    FRICTION("Friction"),
-    BLOCKING("Blocking"),
-    SHORTCUTS("Shortcuts"),
-    USAGE("Usage")
+    FRICTION("Pause Gate"),
+    BLOCKING("Iron Wall"),
+    SHORTCUTS("Safe Portals"),
+    USAGE("Screen Audit")
 }
 
 enum class InterventionMode {
@@ -18,7 +18,12 @@ enum class InterventionMode {
     FOCUS_BLOCK,
     LIMIT_REACHED,
     WEBSITE_BLOCK,
-    SCHEDULE_BLOCK
+    SCHEDULE_BLOCK,
+    WHITELIST_BLOCK,
+    TAMPER_GUARD,
+    TIME_WASTE_15M,
+    TIME_WASTE_20M,
+    ADULT_ACCOUNTABILITY_CALL
 }
 
 enum class PauseType(val id: String, val label: String, val subtitle: String) {
@@ -182,6 +187,17 @@ val DEFAULT_DISTRACTING_PACKAGES = setOf(
     "com.x.android"
 )
 
+val DEFAULT_WHITELISTED_STUDY_PACKAGES = setOf(
+    "com.google.android.calculator",
+    "com.android.calculator2",
+    "com.sec.android.app.popupcalculator",
+    "com.google.android.keep",
+    "com.google.android.apps.docs",
+    "com.google.android.deskclock",
+    "com.android.deskclock",
+    "com.sec.android.app.clockpackage"
+)
+
 data class FocusModeProfile(
     val id: String,
     val name: String,
@@ -298,11 +314,23 @@ data class AppUsageSummary(
     val limitMinutes: Int? = null
 )
 
+data class SilencedNotificationEntry(
+    val packageName: String,
+    val appName: String,
+    val count: Int,
+    val lastTimestampMs: Long
+)
+
 data class ShieldPermissionStatus(
     val overlayEnabled: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val usageAccessGranted: Boolean = false,
-    val notificationsGranted: Boolean = true
+    val notificationsGranted: Boolean = true,
+    val notificationListenerEnabled: Boolean = false,
+    val cameraGranted: Boolean = false,
+    val batteryOptimizationIgnored: Boolean = false,
+    val vpnConsentGranted: Boolean = false,
+    val dnsSafeSearchVpnRunning: Boolean = false
 )
 
 data class ShieldConfig(
@@ -349,6 +377,12 @@ data class ShieldConfig(
     val appDailyLimits: Map<String, Int> = emptyMap(),
     val blockedWebsites: List<String> = DEFAULT_BLOCKED_WEBSITES,
     val blockedBrowserKeywords: List<String> = DEFAULT_BLOCKED_KEYWORDS,
+    val permanentAdultBlockEnabled: Boolean = false,
+    val permanentBlockedWebsites: Set<String> = emptySet(),
+    val permanentBlockedKeywords: Set<String> = emptySet(),
+    val masterAppDisabled: Boolean = false,
+    val masterOffReason: String = "",
+    val masterOffTimestampMs: Long = 0L,
     val customSchedules: List<CustomBlockingSchedule> = DEFAULT_BLOCKING_SCHEDULES,
     val scheduleEndingAlertsEnabled: Boolean = true,
 
@@ -360,6 +394,16 @@ data class ShieldConfig(
     // Intentional Alternatives
     val shortcuts: List<ShortcutItem> = DEFAULT_SHORTCUTS,
     val bookmarks: List<BookmarkItem> = DEFAULT_BOOKMARKS,
+
+    // Shield 2.0: Whitelist-Only Sanctuary, Settings Tamper Guard, Split-Screen Guard & Notification Silencer
+    val whitelistOnlyEnabled: Boolean = false,
+    val whitelistAutoWithFocus: Boolean = false,
+    val whitelistedAppPackages: Set<String> = DEFAULT_WHITELISTED_STUDY_PACKAGES,
+    val settingsTamperGuardEnabled: Boolean = true,
+    val splitScreenGuardEnabled: Boolean = true,
+    val silenceNotificationsDuringFocus: Boolean = true,
+    val silencedNotificationsToday: Int = 0,
+    val silencedDigest: List<SilencedNotificationEntry> = emptyList(),
 
     // Local-Only On-Device Counters & Log
     val statsDateIso: String = todayIsoDate(),
@@ -374,6 +418,44 @@ data class ShieldConfig(
 ) {
     fun isManualFocusActive(nowMs: Long = System.currentTimeMillis()): Boolean =
         manualFocusSessionEndMs > nowMs
+
+    fun isWhitelistActiveNow(
+        sync: ShieldSyncSnapshot,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (whitelistOnlyEnabled) return true
+        if (whitelistAutoWithFocus && (isManualFocusActive(nowMs) || sync.isAutoBlockEngaged(nowMs))) {
+            return true
+        }
+        return false
+    }
+
+    fun isTamperProtectionArmed(
+        sync: ShieldSyncSnapshot,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!settingsTamperGuardEnabled) return false
+        val profileStrict = resolveActiveFocusProfile()?.strictness() == ProfileStrictness.STRICT_LOCK
+        return strictStudyLockEnabled ||
+            isManualFocusActive(nowMs) ||
+            isWhitelistActiveNow(sync, nowMs) ||
+            profileStrict ||
+            (autoBlockWithStudyAndTimer && sync.isAutoBlockEngaged(nowMs)) ||
+            isBedtimeLockActiveNow(this)
+    }
+
+    fun isNotificationSilencingActiveNow(
+        sync: ShieldSyncSnapshot,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!silenceNotificationsDuringFocus) return false
+        val profileStrict = resolveActiveFocusProfile()?.strictness() == ProfileStrictness.STRICT_LOCK
+        return isManualFocusActive(nowMs) ||
+            isWhitelistActiveNow(sync, nowMs) ||
+            profileStrict ||
+            (autoBlockWithStudyAndTimer && sync.isAutoBlockEngaged(nowMs)) ||
+            isBedtimeLockActiveNow(this)
+    }
 
     fun estimatedWeeklyMinutesSaved(): Int =
         (weeklyDistractionsBlocked * 8) + (weeklyReelsBlocked * 4) + (weeklyChallengesSolved * 3)
@@ -557,6 +639,90 @@ fun matchesBrowserKeyword(observedText: String, keyword: String): Boolean {
     val cleanText = observedText.trim().lowercase(Locale.US)
     if (cleanText.isBlank()) return false
     return cleanText.contains(cleanKw)
+}
+
+val ADULT_TRIGGER_INPUTS = setOf(
+    "adult", "adults", "adult content", "adult sites", "18+", "nsfw", "porn", "xxx"
+)
+
+val ADULT_BLOCK_DOMAINS = listOf(
+    "pornhub.com",
+    "xvideos.com",
+    "xnxx.com",
+    "xhamster.com",
+    "redtube.com",
+    "youporn.com",
+    "spankbang.com",
+    "eporner.com",
+    "txxx.com",
+    "tube8.com",
+    "brazzers.com",
+    "onlyfans.com",
+    "chaturbate.com",
+    "stripchat.com",
+    "bongacams.com",
+    "cam4.com",
+    "livejasmin.com",
+    "rule34.xxx",
+    "nhentai.net",
+    "hanime.tv",
+    "hentaihaven.xxx",
+    "erome.com",
+    "fapello.com",
+    "beeg.com",
+    "tnaflix.com",
+    "drtuber.com",
+    "ixxx.com",
+    "hqporner.com",
+    "sxyprn.com",
+    "porntrex.com",
+    "missav.com"
+)
+
+val ADULT_BLOCK_KEYWORDS = listOf(
+    "porn",
+    "porno",
+    "pornhub",
+    "xvideos",
+    "xnxx",
+    "xhamster",
+    "redtube",
+    "youporn",
+    "hentai",
+    "rule34",
+    "onlyfans",
+    "chaturbate",
+    "stripchat",
+    "nsfw",
+    "xxx",
+    "brazzers",
+    "spankbang",
+    "eporner",
+    "nhentai",
+    "sex video",
+    "adult video",
+    "adult site",
+    "nude pics",
+    "18+ video"
+)
+
+fun matchesAdultContent(observedText: String): String? {
+    val clean = observedText.trim().lowercase(Locale.US)
+    if (clean.isBlank()) return null
+    val matchedDomain = ADULT_BLOCK_DOMAINS.firstOrNull { domain ->
+        matchesWebsiteRule(clean, domain) || clean.contains(domain)
+    }
+    if (matchedDomain != null) return "Adult Site ($matchedDomain)"
+    val matchedKw = ADULT_BLOCK_KEYWORDS.firstOrNull { kw ->
+        clean.contains(kw)
+    }
+    if (matchedKw != null) return "Adult Content Shield"
+    return null
+}
+
+fun isAdultTriggerTerm(rawInput: String): Boolean {
+    val clean = rawInput.trim().lowercase(Locale.US)
+    return clean in ADULT_TRIGGER_INPUTS || clean.contains("adult") || clean.contains("porn") || clean == "xxx" || clean == "nsfw"
 }
 
 fun isScheduleActiveNow(

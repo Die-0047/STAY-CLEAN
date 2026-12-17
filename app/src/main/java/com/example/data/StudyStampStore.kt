@@ -14,8 +14,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -137,13 +141,56 @@ data class DailyReflection(
 
 object StudyStampPhotoStore {
     private const val STAMPS_DIR = "study_stamps"
+    private const val THUMBS_DIR = "study_stamp_thumbs"
     private const val CAPTURE_CACHE_DIR = "stamp_captures"
-    private const val MAX_STORED_EDGE_PX = 1080
+    private const val MAX_STORED_EDGE_PX = 800
+    private const val THUMB_MAX_EDGE_PX = 280
+    private const val THUMB_JPEG_QUALITY = 72
 
-    private val bitmapCache = object : LruCache<String, Bitmap>(28) {}
+    private val maxCacheKb: Int = (Runtime.getRuntime().maxMemory() / 1024L / 16L)
+        .toInt()
+        .coerceIn(4096, 12288)
+
+    private val bitmapCache = object : LruCache<String, Bitmap>(maxCacheKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    // Limit concurrent off-thread JPEG decodes so rapid grid scrolling never spikes RAM or stalls UI
+    private val decodeSemaphore = Semaphore(permits = 3)
+
+    fun getCachedStampBitmap(fileName: String, maxDim: Int = 540): Bitmap? {
+        if (fileName.isBlank()) return null
+        val key = cacheKeyFor(fileName, maxDim)
+        val cached = bitmapCache.get(key) ?: return null
+        return if (!cached.isRecycled) cached else null
+    }
+
+    suspend fun loadStampBitmapAsync(context: Context, fileName: String, maxDim: Int = 540): Bitmap? {
+        if (fileName.isBlank()) return null
+        getCachedStampBitmap(fileName, maxDim)?.let { return it }
+        return decodeSemaphore.withPermit {
+            getCachedStampBitmap(fileName, maxDim)?.let { return@withPermit it }
+            withContext(Dispatchers.IO) {
+                loadStampBitmap(context, fileName, maxDim)
+            }
+        }
+    }
+
+    private fun cacheKeyFor(fileName: String, maxDim: Int): String {
+        val bucket = if (maxDim <= THUMB_MAX_EDGE_PX) THUMB_MAX_EDGE_PX else maxDim
+        return "${fileName}_$bucket"
+    }
 
     private fun stampsDir(context: Context): File {
         val dir = File(context.applicationContext.filesDir, STAMPS_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun thumbsDir(context: Context): File {
+        val dir = File(context.applicationContext.filesDir, THUMBS_DIR)
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
@@ -165,9 +212,85 @@ object StudyStampPhotoStore {
         }.getOrNull()
     }
 
+    private fun computeSampleSize(outWidth: Int, outHeight: Int, targetEdge: Int): Int {
+        var sampleSize = 1
+        while ((outWidth / sampleSize) > targetEdge * 2 ||
+            (outHeight / sampleSize) > targetEdge * 2 ||
+            (outWidth / (sampleSize * 2) >= targetEdge &&
+                outHeight / (sampleSize * 2) >= targetEdge)
+        ) {
+            sampleSize *= 2
+        }
+        return sampleSize.coerceAtLeast(1)
+    }
+
     /**
-     * Reads the picked or captured desk photo URI, applies EXIF orientation,
-     * downscales to <= 1080px, and stores it privately in filesDir/study_stamps/.
+     * Generates and saves a compact ~15 KB 280px JPEG thumbnail for fast LazyVerticalGrid scrolling.
+     */
+    private fun writeCompressedThumbnail(context: Context, sourceBitmap: Bitmap, fileName: String): Bitmap? {
+        return runCatching {
+            val maxSide = maxOf(sourceBitmap.width, sourceBitmap.height)
+            val thumbBitmap = if (maxSide > THUMB_MAX_EDGE_PX) {
+                val scale = THUMB_MAX_EDGE_PX.toFloat() / maxSide.toFloat()
+                val targetW = (sourceBitmap.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (sourceBitmap.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(sourceBitmap, targetW, targetH, true)
+            } else {
+                sourceBitmap.copy(Bitmap.Config.RGB_565, false) ?: sourceBitmap
+            }
+
+            val thumbFile = File(thumbsDir(context), fileName)
+            FileOutputStream(thumbFile).use { out ->
+                thumbBitmap.compress(Bitmap.CompressFormat.JPEG, THUMB_JPEG_QUALITY, out)
+            }
+            thumbBitmap
+        }.getOrNull()
+    }
+
+    /**
+     * Decodes a fast, low-memory, EXIF-oriented preview bitmap for the stamp editor.
+     */
+    fun loadPreviewBitmap(context: Context, sourceUri: Uri, maxDim: Int = 540): Bitmap? {
+        return runCatching {
+            val appCtx = context.applicationContext
+            val resolver = appCtx.contentResolver
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(sourceUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            val sampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val decoded = resolver.openInputStream(sourceUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, decodeOpts)
+            } ?: return null
+
+            val rotationDeg = readExifRotation(appCtx, sourceUri)
+            val maxSide = maxOf(decoded.width, decoded.height)
+            val scale = if (maxSide > maxDim) maxDim.toFloat() / maxSide.toFloat() else 1f
+            if (rotationDeg != 0f || scale < 0.99f) {
+                val matrix = Matrix().apply {
+                    if (scale < 0.99f) postScale(scale, scale)
+                    if (rotationDeg != 0f) postRotate(rotationDeg)
+                }
+                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Reads the picked or captured desk photo URI, applies EXIF orientation and
+     * single-pass downscaling to <= 800px in RGB_565, writes both the full stamp photo
+     * and a compressed 280px disk thumbnail, and warms the in-memory thumbnail LruCache.
      */
     fun saveStampPhotoFromUri(context: Context, sourceUri: Uri, stampId: String): String? {
         return runCatching {
@@ -180,21 +303,28 @@ object StudyStampPhotoStore {
             }
             if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
 
-            var sampleSize = 1
-            while (boundsOpts.outWidth / sampleSize > MAX_STORED_EDGE_PX * 2 ||
-                boundsOpts.outHeight / sampleSize > MAX_STORED_EDGE_PX * 2
-            ) {
-                sampleSize *= 2
+            val sampleSize = computeSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, MAX_STORED_EDGE_PX)
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
             }
-
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
             val decoded = resolver.openInputStream(sourceUri)?.use { input ->
                 BitmapFactory.decodeStream(input, null, decodeOpts)
             } ?: return null
 
             val rotationDeg = readExifRotation(appCtx, sourceUri)
-            val oriented = if (rotationDeg != 0f) {
-                val matrix = Matrix().apply { postRotate(rotationDeg) }
+            val maxSide = maxOf(decoded.width, decoded.height)
+            val scale = if (maxSide > MAX_STORED_EDGE_PX) {
+                MAX_STORED_EDGE_PX.toFloat() / maxSide.toFloat()
+            } else {
+                1f
+            }
+
+            val finalBitmap = if (rotationDeg != 0f || scale < 0.99f) {
+                val matrix = Matrix().apply {
+                    if (scale < 0.99f) postScale(scale, scale)
+                    if (rotationDeg != 0f) postRotate(rotationDeg)
+                }
                 Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
                     if (it !== decoded) decoded.recycle()
                 }
@@ -202,23 +332,18 @@ object StudyStampPhotoStore {
                 decoded
             }
 
-            val maxSide = maxOf(oriented.width, oriented.height)
-            val finalBitmap = if (maxSide > MAX_STORED_EDGE_PX) {
-                val scale = MAX_STORED_EDGE_PX.toFloat() / maxSide.toFloat()
-                val targetW = (oriented.width * scale).toInt().coerceAtLeast(1)
-                val targetH = (oriented.height * scale).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also {
-                    if (it !== oriented) oriented.recycle()
-                }
-            } else {
-                oriented
-            }
-
             val fileName = "${stampId}.jpg"
             val destFile = File(stampsDir(appCtx), fileName)
             FileOutputStream(destFile).use { out ->
-                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
             }
+
+            // Write compressed 280px disk thumbnail & warm in-memory LruCache immediately
+            val thumbBitmap = writeCompressedThumbnail(appCtx, finalBitmap, fileName)
+            if (thumbBitmap != null && thumbBitmap !== finalBitmap) {
+                bitmapCache.put(cacheKeyFor(fileName, THUMB_MAX_EDGE_PX), thumbBitmap)
+            }
+
             finalBitmap.recycle()
 
             // Clean up any stale temp camera captures
@@ -227,24 +352,68 @@ object StudyStampPhotoStore {
         }.getOrNull()
     }
 
-    fun loadStampBitmap(context: Context, fileName: String, maxDim: Int = 640): Bitmap? {
+    fun loadStampBitmap(context: Context, fileName: String, maxDim: Int = 540): Bitmap? {
         if (fileName.isBlank()) return null
-        val cacheKey = "${fileName}_$maxDim"
+        val cacheKey = cacheKeyFor(fileName, maxDim)
         bitmapCache.get(cacheKey)?.let { cached ->
             if (!cached.isRecycled) return cached
         }
 
-        val file = File(stampsDir(context), fileName)
+        val appCtx = context.applicationContext
+
+        // Fast path for grid/calendar thumbnails: read tiny compressed disk thumbnail first
+        if (maxDim <= THUMB_MAX_EDGE_PX) {
+            val thumbFile = File(thumbsDir(appCtx), fileName)
+            if (thumbFile.exists()) {
+                val thumbOpts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                val fromThumb = runCatching {
+                    BitmapFactory.decodeFile(thumbFile.absolutePath, thumbOpts)
+                }.getOrNull()
+                if (fromThumb != null) {
+                    bitmapCache.put(cacheKey, fromThumb)
+                    return fromThumb
+                }
+            }
+
+            // Lazy migration for older stamps: downsample full image once & persist disk thumbnail
+            val origFile = File(stampsDir(appCtx), fileName)
+            if (!origFile.exists()) return null
+            return runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(origFile.absolutePath, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+                val sample = computeSampleSize(bounds.outWidth, bounds.outHeight, THUMB_MAX_EDGE_PX)
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                val decoded = BitmapFactory.decodeFile(origFile.absolutePath, opts) ?: return null
+                val compressedThumb = writeCompressedThumbnail(appCtx, decoded, fileName)
+                val result = if (compressedThumb != null && compressedThumb !== decoded) {
+                    decoded.recycle()
+                    compressedThumb
+                } else {
+                    decoded
+                }
+                bitmapCache.put(cacheKey, result)
+                result
+            }.getOrNull()
+        }
+
+        val file = File(stampsDir(appCtx), fileName)
         if (!file.exists()) return null
 
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
-            var sample = 1
-            while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
-                sample *= 2
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val sample = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
             }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             BitmapFactory.decodeFile(file.absolutePath, opts)?.also { bmp ->
                 bitmapCache.put(cacheKey, bmp)
             }
@@ -255,7 +424,13 @@ object StudyStampPhotoStore {
         if (fileName.isBlank()) return
         runCatching {
             File(stampsDir(context), fileName).delete()
-            bitmapCache.evictAll()
+            File(thumbsDir(context), fileName).delete()
+            val prefix = "${fileName}_"
+            bitmapCache.snapshot().keys.forEach { key ->
+                if (key.startsWith(prefix)) {
+                    bitmapCache.remove(key)
+                }
+            }
         }
     }
 

@@ -11,15 +11,20 @@ import com.example.data.AspectTrackerRepository
 import com.example.data.CbseStudyPrepRepository
 import com.example.data.ChapterMastery
 import com.example.data.CustomDailyReminder
+import com.example.data.CustomDayPreset
+import com.example.data.CustomHabitItem
 import com.example.data.CustomThemePreset
 import com.example.data.CustomWallpaperItem
 import com.example.data.CustomWallpaperStore
 import com.example.data.DailyReflection
 import com.example.data.DefaultBlockTemplate
+import com.example.data.DefaultSchedules
 import com.example.data.DevicePreferences
 import com.example.data.DevicePreferencesRepository
 import com.example.data.LocalScheduleWindow
 import com.example.data.MistakeCard
+import com.example.data.MorningEnergyLevel
+import com.example.data.ProfileAvatarStore
 import com.example.data.SavedFlashcard
 import com.example.data.ScheduleBlockDoc
 import com.example.data.ScratchStrokeDoc
@@ -30,10 +35,13 @@ import com.example.data.StudyStampPhotoStore
 import com.example.data.StudyStampRepository
 import com.example.data.SyllabusChapter
 import com.example.data.TrackerStateDoc
+import com.example.data.UniqueUpgradesRepository
+import com.example.data.UniqueUpgradesSnapshot
 import com.example.data.daysUntilIsoDate
 import com.example.data.format12h
 import com.example.data.formatLiveClock
 import com.example.data.parseMinutes
+import com.example.data.requiredHabitsForStreak
 import com.example.data.todayIsoDate
 import java.util.UUID
 import com.example.reminders.AspectKeepAliveService
@@ -83,7 +91,9 @@ data class NowBannerSnapshot(
     val activeTitle: String = "Loading schedule...",
     val timeRangeText: String = "",
     val remainingLabel: String = "--",
-    val nextBlockText: String = ""
+    val nextBlockText: String = "",
+    val activeBlockProgress: Float = 0f,
+    val activeBlockRemainingMinutes: Int = 0
 )
 
 data class CloudTrackerBundle(
@@ -125,6 +135,7 @@ class AspectTrackerViewModel(
 
     private val studyStampRepo = StudyStampRepository(appContext)
     private val cbsePrepRepo = CbseStudyPrepRepository(appContext)
+    private val uniqueUpgradesRepo = UniqueUpgradesRepository(appContext)
 
     val preferences: StateFlow<DevicePreferences> = devicePrefs.preferencesFlow
         .stateIn(
@@ -166,6 +177,13 @@ class AspectTrackerViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = emptyList()
+        )
+
+    val uniqueUpgrades: StateFlow<UniqueUpgradesSnapshot> = uniqueUpgradesRepo.snapshotFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UniqueUpgradesSnapshot()
         )
 
     val cloudState: StateFlow<CloudUiState<CloudTrackerBundle>> = combine(
@@ -237,6 +255,22 @@ class AspectTrackerViewModel(
         viewModelScope.launch {
             cloudState.collect { state ->
                 if (state is CloudUiState.Success) {
+                    val tracker = state.data.tracker
+                    val todayKey = todayIsoDate()
+                    devicePrefs.seedCustomHabitsFromCloudFlagsIfUnset(
+                        flags = listOf(
+                            tracker.check1Done,
+                            tracker.check2Done,
+                            tracker.check3Done,
+                            tracker.check4Done,
+                            tracker.check5Done,
+                            tracker.check6Done
+                        ),
+                        todayIso = todayKey
+                    )
+                    val prefsSnap = devicePrefs.getSnapshot()
+                    val doneCount = prefsSnap.completedHabitsCount(todayKey)
+                    val totalCount = prefsSnap.totalHabitsCount()
                     val allWindows = state.data.activeBlocks.map { block ->
                         LocalScheduleWindow(
                             startTime = block.startTime,
@@ -251,10 +285,11 @@ class AspectTrackerViewModel(
                     devicePrefs.updateCachedStudyWindows(studyWindows)
                     devicePrefs.updateWidgetMirror(
                         allWindows = allWindows,
-                        countdownTitle = state.data.tracker.countdownTitle,
-                        countdownDateIso = state.data.tracker.countdownDateIso,
-                        streakCount = state.data.tracker.streakCount,
-                        completedHabitsToday = state.data.tracker.completedHabitCount()
+                        countdownTitle = tracker.countdownTitle,
+                        countdownDateIso = tracker.countdownDateIso,
+                        streakCount = tracker.streakCount,
+                        completedHabitsToday = doneCount,
+                        totalHabitsToday = totalCount
                     )
                     if (preferences.value.scheduleTransitionAlertsEnabled) {
                         ScheduleTransitionMonitor.scheduleNextBoundaryAlarm(appContext, allWindows)
@@ -292,7 +327,12 @@ class AspectTrackerViewModel(
 
         return if (activeIdx != -1) {
             val active = list[activeIdx]
-            val rem = (parseMinutes(active.endTime) - nowMins).coerceAtLeast(1)
+            val startMin = parseMinutes(active.startTime)
+            val endMin = parseMinutes(active.endTime)
+            val totalSpan = (endMin - startMin).coerceAtLeast(1)
+            val elapsed = (nowMins - startMin).coerceIn(0, totalSpan)
+            val progress = (elapsed.toFloat() / totalSpan.toFloat()).coerceIn(0f, 1f)
+            val rem = (endMin - nowMins).coerceAtLeast(1)
             val next = list.getOrNull(activeIdx + 1)
             NowBannerSnapshot(
                 clockText = clockText,
@@ -301,7 +341,9 @@ class AspectTrackerViewModel(
                 timeRangeText = "${format12h(active.startTime)} \u2013 ${format12h(active.endTime)}",
                 remainingLabel = "${rem}m",
                 nextBlockText = next?.let { "Next: ${format12h(it.startTime)} \u2014 ${it.title}" }
-                    ?: "Final block of the day"
+                    ?: "Final block of the day",
+                activeBlockProgress = progress,
+                activeBlockRemainingMinutes = rem
             )
         } else {
             val upcoming = list.firstOrNull { parseMinutes(it.startTime) > nowMins }
@@ -340,21 +382,28 @@ class AspectTrackerViewModel(
             rolloverHandledForDate != todayKey
         ) {
             rolloverHandledForDate = todayKey
-            val doneCount = tracker.completedHabitCount()
             val prefsNow = preferences.value
+            val yesterdayKey = tracker.lastActiveDate
+            val totalHabits = prefsNow.totalHabitsCount()
+            val requiredCount = requiredHabitsForStreak(totalHabits)
+            val doneCount = maxOf(
+                prefsNow.completedHabitsCount(yesterdayKey),
+                tracker.completedHabitCount()
+            ).coerceAtMost(totalHabits)
             viewModelScope.launch {
-                val freezeProtected = doneCount < 4 &&
+                val freezeProtected = doneCount < requiredCount &&
                     tracker.streakCount > 0L &&
                     prefsNow.autoUseStreakFreeze &&
                     prefsNow.streakFreezeTokens > 0 &&
                     devicePrefs.consumeStreakFreezeToken(todayKey)
 
                 val nextStreak = when {
-                    doneCount >= 4 -> tracker.streakCount + 1L
+                    doneCount >= requiredCount -> tracker.streakCount + 1L
                     freezeProtected -> tracker.streakCount
                     else -> 0L
                 }
 
+                devicePrefs.clearAllCustomHabitChecks()
                 repository.updateHabitsState(
                     currentUserId,
                     mapOf(
@@ -369,11 +418,11 @@ class AspectTrackerViewModel(
                         "check6Done" to false
                     )
                 ).onSuccess {
-                    if (doneCount >= 4) {
+                    if (doneCount >= requiredCount) {
                         val earnedFreeze = devicePrefs.awardStreakFreezeIfEligible(nextStreak)
                         val bonus = if (earnedFreeze) " +1 Streak Freeze Token earned!" else ""
                         emitToast(
-                            "New day! Yesterday logged ($doneCount/6). Streak: $nextStreak.$bonus",
+                            "New day! Yesterday logged ($doneCount/$totalHabits). Streak: $nextStreak.$bonus",
                             accentAmber = true
                         )
                     } else if (freezeProtected) {
@@ -382,10 +431,18 @@ class AspectTrackerViewModel(
                             accentAmber = true
                         )
                     } else {
-                        emitToast(
-                            "New day! Yesterday logged ($doneCount/6). Streak reset to 0.",
-                            accentAmber = true
-                        )
+                        if (tracker.streakCount >= 2L) {
+                            uniqueUpgradesRepo.armPhoenixComebackQuest(tracker.streakCount, todayKey)
+                            emitToast(
+                                "Phoenix Comeback Quest armed! Complete $requiredCount/$totalHabits habits + 2 stamps today to recover half your streak.",
+                                accentAmber = true
+                            )
+                        } else {
+                            emitToast(
+                                "New day! Yesterday logged ($doneCount/$totalHabits). Streak reset to 0.",
+                                accentAmber = true
+                            )
+                        }
                     }
                 }
             }
@@ -417,12 +474,60 @@ class AspectTrackerViewModel(
         }
     }
 
+    fun selectDayMode(targetMode: String) {
+        if (targetMode !in listOf("weekday", "sunday", "custom")) return
+        val bundle = (cloudState.value as? CloudUiState.Success)?.data ?: return
+        if (bundle.tracker.dayMode == targetMode) return
+        viewModelScope.launch {
+            if (targetMode == "custom" && bundle.allBlocks.none { it.dayMode == "custom" }) {
+                val activePreset = preferences.value.activeCustomDayPreset()
+                val seedBlocks = if (activePreset == CustomDayPreset.REST_DAY) {
+                    DefaultSchedules.customRestDay
+                } else {
+                    DefaultSchedules.customExtraStudy
+                }
+                repository.replaceScheduleForDayMode(currentUserId, "custom", seedBlocks)
+            }
+            repository.updatePreferences(currentUserId, dayMode = targetMode)
+                .onFailure { emitToast("Could not switch schedule mode", accentAmber = true) }
+        }
+    }
+
     fun toggleDayMode() {
         val current = (cloudState.value as? CloudUiState.Success)?.data?.tracker ?: return
-        val next = if (current.dayMode == "weekday") "sunday" else "weekday"
+        val next = when (current.dayMode) {
+            "weekday" -> "sunday"
+            "sunday" -> "custom"
+            else -> "weekday"
+        }
+        selectDayMode(next)
+    }
+
+    fun applyCustomDayPreset(preset: CustomDayPreset) {
+        val bundle = (cloudState.value as? CloudUiState.Success)?.data ?: return
         viewModelScope.launch {
-            repository.updatePreferences(currentUserId, dayMode = next)
-                .onFailure { emitToast("Could not switch schedule mode", accentAmber = true) }
+            devicePrefs.setActiveCustomDayPreset(preset.id)
+            if (bundle.tracker.dayMode != "custom") {
+                repository.updatePreferences(currentUserId, dayMode = "custom")
+            }
+            when (preset) {
+                CustomDayPreset.EXTRA_STUDY -> {
+                    repository.replaceScheduleForDayMode(currentUserId, "custom", DefaultSchedules.customExtraStudy)
+                        .onSuccess { emitToast("Extra Study Marathon schedule loaded!") }
+                        .onFailure { emitToast("Could not load Extra Study preset", accentAmber = true) }
+                }
+                CustomDayPreset.REST_DAY -> {
+                    repository.replaceScheduleForDayMode(currentUserId, "custom", DefaultSchedules.customRestDay)
+                        .onSuccess { emitToast("Rest & Recharge Day schedule loaded!") }
+                        .onFailure { emitToast("Could not load Rest Day preset", accentAmber = true) }
+                }
+                CustomDayPreset.DIY_CUSTOM -> {
+                    if (bundle.allBlocks.none { it.dayMode == "custom" }) {
+                        repository.replaceScheduleForDayMode(currentUserId, "custom", DefaultSchedules.customExtraStudy)
+                    }
+                    emitToast("DIY Custom Day ready — edit, add, or AI-rebalance freely!")
+                }
+            }
         }
     }
 
@@ -497,8 +602,9 @@ class AspectTrackerViewModel(
 
     fun resetCurrentSchedule() {
         val dayMode = (cloudState.value as? CloudUiState.Success)?.data?.tracker?.dayMode ?: return
+        val activePreset = preferences.value.activeCustomDayPreset()
         viewModelScope.launch {
-            repository.resetScheduleForDayMode(currentUserId, dayMode)
+            repository.resetScheduleForDayMode(currentUserId, dayMode, activePreset)
                 .onSuccess { emitToast("Schedule reset to default.") }
                 .onFailure { emitToast("Could not reset schedule", accentAmber = true) }
         }
@@ -537,6 +643,10 @@ class AspectTrackerViewModel(
             fields["check2Done"] = true
         }
         viewModelScope.launch {
+            if (nextWater >= 3000L) {
+                val updated = devicePrefs.markWaterHabitDoneIfPresent()
+                mirrorHabitsToCloud(updated)
+            }
             repository.updateHabitsState(currentUserId, fields)
                 .onFailure { emitToast("Could not update water intake", accentAmber = true) }
         }
@@ -547,6 +657,88 @@ class AspectTrackerViewModel(
         viewModelScope.launch {
             repository.updateHabitsState(currentUserId, mapOf(key to done))
                 .onFailure { emitToast("Could not update habit", accentAmber = true) }
+        }
+    }
+
+    private suspend fun mirrorHabitsToCloud(habits: List<CustomHabitItem>) {
+        val todayKey = todayIsoDate()
+        val fields = mutableMapOf<String, Any>()
+        for (i in 0 until 6) {
+            fields["check${i + 1}Done"] = habits.getOrNull(i)?.isDoneToday(todayKey) == true
+        }
+        repository.updateHabitsState(currentUserId, fields)
+        val bundle = (cloudState.value as? CloudUiState.Success)?.data
+        if (bundle != null) {
+            val allWindows = bundle.activeBlocks.map {
+                LocalScheduleWindow(it.startTime, it.endTime, it.title, it.blockType)
+            }
+            devicePrefs.updateWidgetMirror(
+                allWindows = allWindows,
+                countdownTitle = bundle.tracker.countdownTitle,
+                countdownDateIso = bundle.tracker.countdownDateIso,
+                streakCount = bundle.tracker.streakCount,
+                completedHabitsToday = habits.count { it.isDoneToday(todayKey) },
+                totalHabitsToday = habits.size.coerceAtLeast(1)
+            )
+            AspectScheduleWidgetProvider.requestUpdateAll(appContext)
+        }
+    }
+
+    fun toggleCustomHabit(habitId: String, done: Boolean) {
+        viewModelScope.launch {
+            val updated = devicePrefs.toggleCustomHabit(habitId, done)
+            mirrorHabitsToCloud(updated)
+            if (done) {
+                com.example.discipline.DisciplineRepository(appContext).recordHabitCompletedXp(10)
+            }
+        }
+    }
+
+    fun addCustomHabit(label: String, category: String = "Study") {
+        viewModelScope.launch {
+            val created = devicePrefs.addCustomHabit(label, category)
+            if (created != null) {
+                mirrorHabitsToCloud(devicePrefs.getSnapshot().customHabits)
+                emitToast("Added daily habit: ${created.label}")
+            } else {
+                emitToast("Habit title cannot be empty", accentAmber = true)
+            }
+        }
+    }
+
+    fun updateCustomHabit(habitId: String, label: String, category: String) {
+        viewModelScope.launch {
+            devicePrefs.updateCustomHabit(habitId, label, category)
+            emitToast("Daily habit updated!")
+        }
+    }
+
+    fun deleteCustomHabit(habitId: String) {
+        viewModelScope.launch {
+            val removed = devicePrefs.deleteCustomHabit(habitId)
+            if (removed) {
+                mirrorHabitsToCloud(devicePrefs.getSnapshot().customHabits)
+                emitToast("Habit removed", accentAmber = true)
+            } else {
+                emitToast("Keep at least 1 daily habit active.", accentAmber = true)
+            }
+        }
+    }
+
+    fun resetCustomHabitsToDefault() {
+        viewModelScope.launch {
+            devicePrefs.resetCustomHabitsToDefault()
+            mirrorHabitsToCloud(devicePrefs.getSnapshot().customHabits)
+            emitToast("Daily habits reset to 6 defaults")
+        }
+    }
+
+    fun applyRebalancedHabits(newHabits: List<CustomHabitItem>) {
+        if (newHabits.isEmpty()) return
+        viewModelScope.launch {
+            devicePrefs.replaceAllCustomHabits(newHabits)
+            mirrorHabitsToCloud(devicePrefs.getSnapshot().customHabits)
+            emitToast("AI Rebalanced ${newHabits.size} daily habits!")
         }
     }
 
@@ -563,23 +755,26 @@ class AspectTrackerViewModel(
 
     fun completeDayNow() {
         val current = (cloudState.value as? CloudUiState.Success)?.data?.tracker ?: return
-        val doneCount = current.completedHabitCount()
         val prefsNow = preferences.value
         val todayKey = todayIsoDate()
+        val totalHabits = prefsNow.totalHabitsCount()
+        val requiredCount = requiredHabitsForStreak(totalHabits)
+        val doneCount = prefsNow.completedHabitsCount(todayKey)
 
         viewModelScope.launch {
-            val freezeProtected = doneCount < 4 &&
+            val freezeProtected = doneCount < requiredCount &&
                 current.streakCount > 0L &&
                 prefsNow.autoUseStreakFreeze &&
                 prefsNow.streakFreezeTokens > 0 &&
                 devicePrefs.consumeStreakFreezeToken(todayKey)
 
             val nextStreak = when {
-                doneCount >= 4 -> current.streakCount + 1L
+                doneCount >= requiredCount -> current.streakCount + 1L
                 freezeProtected -> current.streakCount
                 else -> 0L
             }
 
+            devicePrefs.clearAllCustomHabitChecks()
             repository.updateHabitsState(
                 currentUserId,
                 mapOf(
@@ -594,21 +789,29 @@ class AspectTrackerViewModel(
                     "check6Done" to false
                 )
             ).onSuccess {
-                if (doneCount >= 4) {
+                if (doneCount >= requiredCount) {
                     val earnedFreeze = devicePrefs.awardStreakFreezeIfEligible(nextStreak)
                     SoundAlertPlayer.playSound(appContext, preferences.value.activeSound())
                     val bonus = if (earnedFreeze) " Earned +1 Streak Freeze Token!" else ""
-                    emitToast("Day logged ($doneCount/6)! Streak is now $nextStreak days.$bonus")
+                    emitToast("Day logged ($doneCount/$totalHabits)! Streak is now $nextStreak days.$bonus")
                 } else if (freezeProtected) {
                     emitToast(
                         "Streak Freeze used! Your $nextStreak-day streak is protected.",
                         accentAmber = true
                     )
                 } else {
-                    emitToast(
-                        "Logged $doneCount/6 (need 4+ to keep streak). Fresh start tomorrow!",
-                        accentAmber = true
-                    )
+                    if (current.streakCount >= 2L) {
+                        uniqueUpgradesRepo.armPhoenixComebackQuest(current.streakCount, todayKey)
+                        emitToast(
+                            "Phoenix Comeback Quest unlocked! Hit $requiredCount/$totalHabits habits + 2 stamps to restore half your streak.",
+                            accentAmber = true
+                        )
+                    } else {
+                        emitToast(
+                            "Logged $doneCount/$totalHabits (need $requiredCount+ to keep streak). Fresh start tomorrow!",
+                            accentAmber = true
+                        )
+                    }
                 }
             }.onFailure {
                 emitToast("Could not complete day", accentAmber = true)
@@ -721,6 +924,15 @@ class AspectTrackerViewModel(
     fun selectTheme(themeId: String) {
         viewModelScope.launch {
             devicePrefs.setSelectedTheme(themeId)
+        }
+    }
+
+    fun toggleLivingBackdrop(enabled: Boolean) {
+        viewModelScope.launch {
+            devicePrefs.setLivingBackdropEnabled(enabled)
+            emitToast(
+                if (enabled) "Living Desk Backdrop enabled" else "Desk Backdrop set to Static mode"
+            )
         }
     }
 
@@ -902,21 +1114,31 @@ class AspectTrackerViewModel(
 
     fun selectAmbientSoundscape(soundscapeId: String) {
         val scape = AmbientSoundscape.fromId(soundscapeId)
+        val vol = preferences.value.ambientVolume
         viewModelScope.launch {
             devicePrefs.setAmbientSoundscape(scape.id)
             val timer = FocusTimerController.state.value
-            if (timer.running && timer.phase == TimerPhase.WORK) {
-                AmbientSoundscapePlayer.start(scape)
-            } else if (scape == AmbientSoundscape.OFF) {
+            val wasPlaying = AmbientSoundscapePlayer.state.value.isPlaying
+            if (scape == AmbientSoundscape.OFF) {
                 AmbientSoundscapePlayer.stop()
+            } else if ((timer.running && timer.phase == TimerPhase.WORK) || wasPlaying) {
+                AmbientSoundscapePlayer.start(scape, volume = vol)
             }
             emitToast(
                 if (scape == AmbientSoundscape.OFF) {
-                    "Ambient Focus Soundscape off"
+                    "Ambient Study Sound Generator off"
                 } else {
-                    "Focus Soundscape set to ${scape.label}"
+                    "Study Sound set to ${scape.label}"
                 }
             )
+        }
+    }
+
+    fun setAmbientVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        AmbientSoundscapePlayer.setVolume(clamped)
+        viewModelScope.launch {
+            devicePrefs.setAmbientVolume(clamped)
         }
     }
 
@@ -962,31 +1184,41 @@ class AspectTrackerViewModel(
         chapterTag: String = "",
         note: String = "",
         photoFilterId: String = StampPhotoFilter.ORIGINAL.id,
-        inkColorId: String = StampInkColor.CRIMSON.id
+        inkColorId: String = StampInkColor.CRIMSON.id,
+        isGoldenSeal: Boolean = false
     ) {
         viewModelScope.launch {
-            val stampId = "st_${UUID.randomUUID().toString().replace("-", "").take(10)}"
-            val savedFileName = withContext(Dispatchers.IO) {
-                StudyStampPhotoStore.saveStampPhotoFromUri(appContext, sourceUri, stampId)
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stampId = "st_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+                    val savedFileName = StudyStampPhotoStore.saveStampPhotoFromUri(appContext, sourceUri, stampId)
+                        ?: return@runCatching null
+                    val stamp = StudyStamp(
+                        id = stampId,
+                        dateIso = todayIsoDate(),
+                        createdAtMs = System.currentTimeMillis(),
+                        durationMinutes = durationMinutes.coerceIn(1, 600),
+                        subject = subject.ifBlank { "Revision" },
+                        chapterTag = chapterTag.trim().take(48),
+                        note = note.take(80),
+                        photoFileName = savedFileName,
+                        photoFilterId = photoFilterId,
+                        inkColorId = if (isGoldenSeal) StampInkColor.GOLD_FOIL.id else inkColorId
+                    )
+                    studyStampRepo.addStamp(stamp)
+                    if (isGoldenSeal) {
+                        uniqueUpgradesRepo.markGoldenStamp(stampId)
+                    }
+                    val syncedChapter = cbsePrepRepo.recordStampForChapter(stamp.subject, stamp.chapterTag)
+                    AspectScheduleWidgetProvider.requestUpdateAll(appContext)
+                    stamp to syncedChapter
+                }.getOrNull()
             }
-            if (savedFileName != null) {
-                val stamp = StudyStamp(
-                    id = stampId,
-                    dateIso = todayIsoDate(),
-                    createdAtMs = System.currentTimeMillis(),
-                    durationMinutes = durationMinutes.coerceIn(1, 600),
-                    subject = subject.ifBlank { "Revision" },
-                    chapterTag = chapterTag.trim().take(48),
-                    note = note.take(80),
-                    photoFileName = savedFileName,
-                    photoFilterId = photoFilterId,
-                    inkColorId = inkColorId
-                )
-                studyStampRepo.addStamp(stamp)
-                val syncedChapter = cbsePrepRepo.recordStampForChapter(stamp.subject, stamp.chapterTag)
-                AspectScheduleWidgetProvider.requestUpdateAll(appContext)
+            if (result != null) {
+                val (stamp, syncedChapter) = result
                 val syncNote = if (syncedChapter != null) " \u2022 Syllabus synced: $syncedChapter!" else ""
-                emitToast("Study Stamp pressed! ${stamp.durationMinutes}m ${stamp.subject} saved privately.$syncNote")
+                val goldPrefix = if (isGoldenSeal) "★ 2x Golden Seal Stamp pressed!" else "Study Stamp pressed!"
+                emitToast("$goldPrefix ${stamp.durationMinutes}m ${stamp.subject} saved privately.$syncNote")
             } else {
                 emitToast("Could not read that desk photo. Please try again.", accentAmber = true)
             }
@@ -1074,6 +1306,110 @@ class AspectTrackerViewModel(
         viewModelScope.launch {
             studyStampRepo.deleteReflection(dateIso)
             emitToast("Reflection removed", accentAmber = true)
+        }
+    }
+
+    fun setTodayEnergyLevel(level: MorningEnergyLevel) {
+        viewModelScope.launch {
+            uniqueUpgradesRepo.setTodayEnergyLevel(level)
+            emitToast("${level.emoji} ${level.label} Energy matched — study picks updated!")
+        }
+    }
+
+    fun setLowDopamineDimmerEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            uniqueUpgradesRepo.setLowDopamineDimmerEnabled(enabled)
+            emitToast(
+                if (enabled) "Low-Dopamine Amber Dimmer armed (6 PM & 10:30 PM+)"
+                else "Low-Dopamine Bedtime Dimmer paused",
+                accentAmber = !enabled
+            )
+        }
+    }
+
+    fun setPhoneDownDeskModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            uniqueUpgradesRepo.setPhoneDownDeskModeEnabled(enabled)
+            emitToast(
+                if (enabled) "Phone-Down Desk Mode ready — flip face-down for Golden 2x Stamps!"
+                else "Phone-Down Desk Mode turned off",
+                accentAmber = !enabled
+            )
+        }
+    }
+
+    fun claimPhoenixComeback() {
+        val current = (cloudState.value as? CloudUiState.Success)?.data?.tracker ?: return
+        val quest = uniqueUpgrades.value.phoenixQuest
+        if (!quest.isAvailableToday()) return
+
+        val todayIso = todayIsoDate()
+        val prefsNow = preferences.value
+        val totalHabits = prefsNow.totalHabitsCount()
+        val neededHabits = requiredHabitsForStreak(totalHabits).coerceAtLeast(1)
+        val habitsDone = prefsNow.completedHabitsCount(todayIso)
+        val stampsToday = studyStamps.value.count { it.dateIso == todayIso }
+        if (habitsDone < neededHabits || stampsToday < 2) {
+            emitToast(
+                "Complete $neededHabits/$totalHabits habits and 2 Study Stamps today to claim your Phoenix Comeback!",
+                accentAmber = true
+            )
+            return
+        }
+
+        val restoredStreak = maxOf(current.streakCount, quest.targetRestoreValue)
+        viewModelScope.launch {
+            repository.updateHabitsState(
+                currentUserId,
+                mapOf("streakCount" to restoredStreak)
+            ).onSuccess {
+                uniqueUpgradesRepo.completePhoenixQuest()
+                SoundAlertPlayer.playSound(appContext, preferences.value.activeSound())
+                emitToast("Phoenix Comeback complete! Restored to a $restoredStreak-day streak!")
+            }.onFailure {
+                emitToast("Could not restore streak right now.", accentAmber = true)
+            }
+        }
+    }
+
+    fun dismissPhoenixComeback() {
+        viewModelScope.launch {
+            uniqueUpgradesRepo.dismissPhoenixQuest()
+        }
+    }
+
+    fun saveUserProfile(displayName: String, bio: String, examTarget: String) {
+        viewModelScope.launch {
+            devicePrefs.saveUserProfile(
+                displayName = displayName,
+                bio = bio,
+                examTarget = examTarget
+            )
+            emitToast("Profile saved locally!")
+        }
+    }
+
+    fun saveProfileAvatar(sourceUri: Uri) {
+        viewModelScope.launch {
+            val version = withContext(Dispatchers.IO) {
+                ProfileAvatarStore.saveAvatarFromUri(appContext, sourceUri)
+            }
+            if (version != null) {
+                devicePrefs.setProfileAvatarUpdatedAtMs(version)
+                emitToast("Profile photo updated!")
+            } else {
+                emitToast("Could not load that image. Please try another photo.", accentAmber = true)
+            }
+        }
+    }
+
+    fun removeProfileAvatar() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                ProfileAvatarStore.clearAvatar(appContext)
+            }
+            devicePrefs.setProfileAvatarUpdatedAtMs(0L)
+            emitToast("Reset to default avatar", accentAmber = true)
         }
     }
 }

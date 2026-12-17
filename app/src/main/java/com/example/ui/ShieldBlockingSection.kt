@@ -17,15 +17,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SlowMotionVideo
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +64,8 @@ import com.example.shield.CustomBlockingSchedule
 import com.example.shield.InstalledAppInfo
 import com.example.shield.LectureGuardState
 import com.example.shield.ShieldConfig
+import com.example.shield.ShieldPermissionStatus
+import com.example.shield.ShieldSyncSnapshot
 import com.example.shield.isScheduleActiveNow
 import com.example.ui.theme.LocalAspectColors
 import com.example.ui.theme.Slate950
@@ -68,6 +75,9 @@ import java.util.UUID
 @Composable
 fun ShieldBlockingSection(
     config: ShieldConfig,
+    permissions: ShieldPermissionStatus = ShieldPermissionStatus(),
+    syncState: ShieldSyncSnapshot = ShieldSyncSnapshot(),
+    strictLockEngaged: Boolean = false,
     installedApps: List<InstalledAppInfo>,
     usageSummaries: List<AppUsageSummary>,
     lectureGuardState: LectureGuardState = LectureGuardState(),
@@ -79,21 +89,63 @@ fun ShieldBlockingSection(
     onRemoveBlockedWebsite: (String) -> Unit,
     onAddBlockedKeyword: (String) -> Unit,
     onRemoveBlockedKeyword: (String) -> Unit,
+    onEnablePermanentAdultBlock: () -> Unit = {},
+    onAddPermanentWebBlock: (String) -> Unit = {},
     onSaveCustomSchedule: (CustomBlockingSchedule) -> Unit,
     onDeleteCustomSchedule: (String) -> Unit,
-    onSetScheduleAlertsEnabled: (Boolean) -> Unit
+    onSetScheduleAlertsEnabled: (Boolean) -> Unit,
+    onSetWhitelistOnly: (Boolean) -> Unit = {},
+    onSetWhitelistAutoWithFocus: (Boolean) -> Unit = {},
+    onToggleWhitelistedPackage: (String) -> Unit = {},
+    onSetSettingsTamperGuard: (Boolean) -> Unit = {},
+    onSetSplitScreenGuard: (Boolean) -> Unit = {},
+    onSetSilenceNotifications: (Boolean) -> Unit = {},
+    onOpenSettingsPermissions: () -> Unit = {},
+    dnsVpnRunning: Boolean = false,
+    blockedAdultAttemptsToday: Int = 0,
+    disciplineConfig: com.example.discipline.DisciplineConfig = com.example.discipline.DisciplineConfig(),
+    onRequestDnsVpnStart: () -> Unit = {},
+    onStopDnsVpn: () -> Unit = {},
+    onSaveAccountabilityCall: (enabled: Boolean, contactName: String, phoneNumber: String, autoLaunchDialer: Boolean) -> Unit = { _, _, _, _ -> },
+    onTestAccountabilityCall: (phoneNumber: String) -> Unit = {}
 ) {
     val extras = LocalAspectColors.current
     var showAddLimitDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
     var websiteInput by remember { mutableStateOf("") }
     var keywordInput by remember { mutableStateOf("") }
+    var permanentBlockInput by remember { mutableStateOf("") }
+    var pendingPermanentTarget by remember { mutableStateOf<String?>(null) }
+    var showConfirmAdultPermanent by remember { mutableStateOf(false) }
     var lectureTopicInput by remember { mutableStateOf(lectureGuardState.chapterTopic.ifBlank { "" }) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Whitelist-Only Study Sanctuary (Shield 2.0)
+        WhitelistSanctuaryCard(
+            config = config,
+            syncState = syncState,
+            installedApps = installedApps,
+            strictLockEngaged = strictLockEngaged,
+            onSetWhitelistOnly = onSetWhitelistOnly,
+            onSetWhitelistAutoWithFocus = onSetWhitelistAutoWithFocus,
+            onToggleWhitelistedPackage = onToggleWhitelistedPackage
+        )
+
+        // 0.5. Settings Tamper Guard, Split-Screen Guard & Focus Notification Silencer
+        AntiBypassAndSilencerCard(
+            config = config,
+            permissions = permissions,
+            syncState = syncState,
+            strictLockEngaged = strictLockEngaged,
+            onSetSettingsTamperGuard = onSetSettingsTamperGuard,
+            onSetSplitScreenGuard = onSetSplitScreenGuard,
+            onSetSilenceNotifications = onSetSilenceNotifications,
+            onOpenSettingsPermissions = onOpenSettingsPermissions
+        )
+
         // 1. Reels & Shorts Blocking
         GlassCard(
             modifier = Modifier
@@ -375,10 +427,407 @@ fun ShieldBlockingSection(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Intercepts distracting URLs & search keywords in Chrome, Brave, Edge, Firefox & Samsung Internet",
+                            text = "Intercepts distracting URLs & search keywords across 14+ browsers (Chrome, Brave, Edge, Firefox, Opera, Vivaldi, Kiwi, DuckDuckGo, Mi/Samsung) & in-app browsers",
                             style = MaterialTheme.typography.bodySmall,
                             color = extras.mutedText
                         )
+                    }
+                }
+
+                // Permanent Adult Shield + Permanent Block Anything by Name or Website
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = extras.roseAccent.copy(alpha = 0.11f),
+                    border = BorderStroke(1.dp, extras.roseAccent.copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("permanent_web_block_panel")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = extras.roseAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Permanent Web & Adult Blocker",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = extras.roseAccent,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Type \"adult\" or just the name of any thing/site to block it permanently (cannot be removed).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extras.mutedText
+                                    )
+                                }
+                            }
+                        }
+
+                        // One-Tap Permanent Adult Content Shield
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (config.permanentAdultBlockEnabled) {
+                                extras.emeraldAccent.copy(alpha = 0.15f)
+                            } else {
+                                extras.inputSurface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (config.permanentAdultBlockEnabled) {
+                                    extras.emeraldAccent.copy(alpha = 0.55f)
+                                } else {
+                                    extras.roseAccent.copy(alpha = 0.45f)
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (config.permanentAdultBlockEnabled) Icons.Default.Shield else Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = if (config.permanentAdultBlockEnabled) extras.emeraldAccent else extras.roseAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = if (config.permanentAdultBlockEnabled) {
+                                                "Adult Content Permanently Blocked"
+                                            } else {
+                                                "Adult Content Shield (18+)"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (config.permanentAdultBlockEnabled) extras.emeraldAccent else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (config.permanentAdultBlockEnabled) {
+                                                "Locked permanently across all browsers & search queries"
+                                            } else {
+                                                "Blocks adult websites & 18+ searches forever"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extras.mutedText
+                                        )
+                                    }
+                                }
+
+                                if (config.permanentAdultBlockEnabled) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = extras.emeraldAccent.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, extras.emeraldAccent.copy(alpha = 0.5f))
+                                    ) {
+                                        Text(
+                                            text = "LOCKED",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extras.emeraldAccent,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { showConfirmAdultPermanent = true },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = extras.roseAccent,
+                                            contentColor = Slate950
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("lock_adult_permanently_button")
+                                    ) {
+                                        Text("Lock Forever", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // System-Wide Local DNS SafeSearch VPN Control
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (dnsVpnRunning) extras.emeraldAccent.copy(alpha = 0.14f) else extras.inputSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (dnsVpnRunning) extras.emeraldAccent.copy(alpha = 0.5f) else extras.glassBorder
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (dnsVpnRunning) "SafeSearch DNS VPN: ARMED" else "SafeSearch DNS VPN",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (dnsVpnRunning) extras.emeraldAccent else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "On-device DNS filter (1.1.1.3) • $blockedAdultAttemptsToday adult attempts blocked today",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extras.mutedText
+                                    )
+                                }
+                                Switch(
+                                    checked = dnsVpnRunning,
+                                    onCheckedChange = { wantOn ->
+                                        if (wantOn) onRequestDnsVpnStart() else onStopDnsVpn()
+                                    },
+                                    modifier = Modifier.testTag("blocking_dns_vpn_switch")
+                                )
+                            }
+                        }
+
+                        // Accountability Call on Adult Content Detection
+                        var accEnabledDraft by remember(disciplineConfig.accountabilityCallEnabled) {
+                            mutableStateOf(disciplineConfig.accountabilityCallEnabled)
+                        }
+                        var accNameDraft by remember(disciplineConfig.accountabilityContactName) {
+                            mutableStateOf(disciplineConfig.accountabilityContactName)
+                        }
+                        var accPhoneDraft by remember(disciplineConfig.accountabilityPhoneNumber) {
+                            mutableStateOf(disciplineConfig.accountabilityPhoneNumber)
+                        }
+                        var accAutoDialDraft by remember(disciplineConfig.accountabilityAutoLaunchDialer) {
+                            mutableStateOf(disciplineConfig.accountabilityAutoLaunchDialer)
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (disciplineConfig.accountabilityCallEnabled && disciplineConfig.hasValidAccountabilityNumber) {
+                                extras.roseAccent.copy(alpha = 0.12f)
+                            } else {
+                                extras.inputSurface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (disciplineConfig.accountabilityCallEnabled && disciplineConfig.hasValidAccountabilityNumber) {
+                                    extras.roseAccent.copy(alpha = 0.55f)
+                                } else {
+                                    extras.glassBorder
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Call,
+                                            contentDescription = null,
+                                            tint = if (accEnabledDraft) extras.roseAccent else extras.mutedText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Accountability Call if Adult Content Caught",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = if (disciplineConfig.accountabilityCallEnabled && disciplineConfig.hasValidAccountabilityNumber) {
+                                                    "Armed -> Calls ${disciplineConfig.displayContactLabel()} (${disciplineConfig.accountabilityPhoneNumber})"
+                                                } else {
+                                                    "Opens phone dialer to your trusted contact when adult shield catches a block"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = extras.mutedText
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = accEnabledDraft,
+                                        onCheckedChange = { next ->
+                                            accEnabledDraft = next
+                                            if (!next || com.example.discipline.AccountabilityCallHelper.isValidPhoneNumber(accPhoneDraft)) {
+                                                onSaveAccountabilityCall(next, accNameDraft, accPhoneDraft, accAutoDialDraft)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("accountability_call_switch")
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = accNameDraft,
+                                    onValueChange = { accNameDraft = it.take(40) },
+                                    label = { Text("Trusted Contact Name") },
+                                    placeholder = { Text("e.g. Dad, Mentor, Accountability Buddy") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("accountability_contact_name_input")
+                                )
+
+                                OutlinedTextField(
+                                    value = accPhoneDraft,
+                                    onValueChange = { accPhoneDraft = it.take(20) },
+                                    label = { Text("Selected Phone Number") },
+                                    placeholder = { Text("e.g. +919876543210") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("accountability_phone_input")
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Auto-open dialer immediately on catch",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = extras.mutedText,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = accAutoDialDraft,
+                                        onCheckedChange = { accAutoDialDraft = it },
+                                        modifier = Modifier.testTag("accountability_autodial_switch")
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            onSaveAccountabilityCall(
+                                                accEnabledDraft,
+                                                accNameDraft,
+                                                accPhoneDraft,
+                                                accAutoDialDraft
+                                            )
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = extras.cyanAccent,
+                                            contentColor = Slate950
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("save_accountability_call_button")
+                                    ) {
+                                        Text("Save Number", fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onTestAccountabilityCall(accPhoneDraft) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("test_accountability_call_button")
+                                    ) {
+                                        Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Test Call")
+                                    }
+                                }
+                            }
+                        }
+
+                        // Permanent Block by Name, Topic, or Website
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = permanentBlockInput,
+                                onValueChange = { permanentBlockInput = it.take(60) },
+                                placeholder = { Text("Name or site e.g. adult, betting, gaming") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("permanent_web_block_input")
+                            )
+                            Button(
+                                onClick = {
+                                    val clean = permanentBlockInput.trim()
+                                    if (clean.length >= 2) {
+                                        pendingPermanentTarget = clean
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = extras.roseAccent,
+                                    contentColor = Slate950
+                                ),
+                                modifier = Modifier.testTag("permanent_web_block_button")
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Lock", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // Quick 1-tap permanent block suggestions
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("Adult 18+", "Betting", "Gaming", "Anime", "Movies").forEach { preset ->
+                                Surface(
+                                    onClick = {
+                                        if (preset == "Adult 18+") {
+                                            if (!config.permanentAdultBlockEnabled) showConfirmAdultPermanent = true
+                                        } else {
+                                            pendingPermanentTarget = preset.lowercase()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = extras.inputSurface,
+                                    border = BorderStroke(1.dp, extras.roseAccent.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = "+ $preset",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extras.roseAccent,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -417,30 +866,45 @@ fun ShieldBlockingSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    config.blockedWebsites.forEach { domain ->
+                    val allWebsites = (config.permanentBlockedWebsites + config.blockedWebsites).distinct()
+                    allWebsites.forEach { domain ->
+                        val isPerm = config.permanentBlockedWebsites.any { it.equals(domain, ignoreCase = true) }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = extras.roseAccent.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, extras.roseAccent.copy(alpha = 0.4f))
+                            color = extras.roseAccent.copy(alpha = if (isPerm) 0.24f else 0.14f),
+                            border = BorderStroke(
+                                if (isPerm) 1.4.dp else 1.dp,
+                                extras.roseAccent.copy(alpha = if (isPerm) 0.75f else 0.4f)
+                            )
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                                modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
                             ) {
                                 Text(
                                     text = domain,
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isPerm) FontWeight.Bold else FontWeight.Medium,
                                     color = extras.roseAccent
                                 )
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Remove $domain",
-                                    tint = extras.roseAccent,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { onRemoveBlockedWebsite(domain) }
-                                )
+                                if (isPerm) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "Permanently blocked $domain",
+                                        tint = extras.roseAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove $domain",
+                                        tint = extras.roseAccent,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onRemoveBlockedWebsite(domain) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -448,7 +912,7 @@ fun ShieldBlockingSection(
 
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Blocked Address-Bar Keywords",
+                    text = "Blocked Address-Bar Keywords & Topics",
                     style = MaterialTheme.typography.labelLarge,
                     color = extras.amberAccent,
                     fontWeight = FontWeight.Bold
@@ -489,33 +953,114 @@ fun ShieldBlockingSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    config.blockedBrowserKeywords.forEach { kw ->
+                    val allKeywords = (config.permanentBlockedKeywords + config.blockedBrowserKeywords).distinct()
+                    allKeywords.forEach { kw ->
+                        val isPerm = config.permanentBlockedKeywords.any { it.equals(kw, ignoreCase = true) }
+                        val chipColor = if (isPerm) extras.roseAccent else extras.amberAccent
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = extras.amberAccent.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, extras.amberAccent.copy(alpha = 0.45f))
+                            color = chipColor.copy(alpha = if (isPerm) 0.22f else 0.14f),
+                            border = BorderStroke(
+                                if (isPerm) 1.4.dp else 1.dp,
+                                chipColor.copy(alpha = if (isPerm) 0.75f else 0.45f)
+                            )
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                                modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
                             ) {
                                 Text(
                                     text = "#$kw",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = extras.amberAccent
+                                    fontWeight = if (isPerm) FontWeight.Bold else FontWeight.Medium,
+                                    color = chipColor
                                 )
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Remove keyword $kw",
-                                    tint = extras.amberAccent,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { onRemoveBlockedKeyword(kw) }
-                                )
+                                if (isPerm) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "Permanently blocked topic $kw",
+                                        tint = chipColor,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove keyword $kw",
+                                        tint = chipColor,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onRemoveBlockedKeyword(kw) }
+                                    )
+                                }
                             }
                         }
                     }
+                }
+
+                if (showConfirmAdultPermanent) {
+                    AlertDialog(
+                        onDismissRequest = { showConfirmAdultPermanent = false },
+                        icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = extras.roseAccent) },
+                        title = { Text("Lock Adult Content Permanently?", fontWeight = FontWeight.Bold) },
+                        text = {
+                            Text(
+                                "Held Back will permanently block adult websites, 18+ domains, and adult search queries across all supported browsers. Once locked, this protection cannot be turned off."
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showConfirmAdultPermanent = false
+                                    onEnablePermanentAdultBlock()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = extras.roseAccent,
+                                    contentColor = Slate950
+                                )
+                            ) {
+                                Text("Lock Permanently", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showConfirmAdultPermanent = false }) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
+                }
+
+                pendingPermanentTarget?.let { target ->
+                    AlertDialog(
+                        onDismissRequest = { pendingPermanentTarget = null },
+                        icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = extras.roseAccent) },
+                        title = { Text("Block \"$target\" Permanently?", fontWeight = FontWeight.Bold) },
+                        text = {
+                            Text(
+                                "Held Back will permanently block \"$target\" (matching websites, address-bar searches, and browser pages). Once locked, this rule cannot be deleted."
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    onAddPermanentWebBlock(target)
+                                    permanentBlockInput = ""
+                                    pendingPermanentTarget = null
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = extras.roseAccent,
+                                    contentColor = Slate950
+                                )
+                            ) {
+                                Text("Lock Forever", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pendingPermanentTarget = null }) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
                 }
             }
         }

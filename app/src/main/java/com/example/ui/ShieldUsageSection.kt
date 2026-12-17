@@ -33,6 +33,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.DangerZoneSummary
+import com.example.data.UniqueUpgradesSnapshot
 import com.example.shield.AppUsageSummary
 import com.example.shield.ShieldConfig
 import com.example.shield.ShieldPermissionStatus
@@ -45,10 +47,13 @@ fun ShieldUsageSection(
     config: ShieldConfig,
     permissions: ShieldPermissionStatus,
     usageSummaries: List<AppUsageSummary>,
-    onOpenUsageSettings: () -> Unit,
-    onOpenAccessibilityDisclosure: () -> Unit,
+    onOpenSettingsPermissions: () -> Unit,
     onSetAppDailyLimit: (String, Int?) -> Unit,
-    onClearLocalHistory: () -> Unit
+    onClearLocalHistory: () -> Unit,
+    onClearSilencedDigest: () -> Unit = {},
+    uniqueUpgrades: UniqueUpgradesSnapshot = UniqueUpgradesSnapshot(),
+    onAutoArmDangerZone: (DangerZoneSummary) -> Unit = {},
+    onToggleLowDopamineDimmer: (Boolean) -> Unit = {}
 ) {
     val extras = LocalAspectColors.current
     val totalMinutesToday = usageSummaries.sumOf { it.usedMinutesToday }
@@ -103,33 +108,12 @@ fun ShieldUsageSection(
                 }
 
                 if (!permissions.usageAccessGranted) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = extras.amberAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, extras.amberAccent.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Grant Usage Access to track daily app minutes and enforce Daily App Limits.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Button(
-                                onClick = onOpenUsageSettings,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = extras.amberAccent,
-                                    contentColor = Slate950
-                                ),
-                                modifier = Modifier.testTag("grant_usage_access_inline_button")
-                            ) {
-                                Text("Enable Usage Access")
-                            }
-                        }
-                    }
+                    MissingPermissionBanner(
+                        title = "Usage Access needed",
+                        subtitle = "Enable Usage Access in Settings to view screen time and enforce daily limits.",
+                        onOpenSettings = onOpenSettingsPermissions,
+                        modifier = Modifier.testTag("grant_usage_access_inline_button")
+                    )
                 } else if (topUsed.isEmpty()) {
                     Text(
                         text = "No foreground app usage recorded yet today.",
@@ -190,6 +174,21 @@ fun ShieldUsageSection(
             }
         }
 
+        // 1.25 Silenced Notifications Digest (Shield 2.0)
+        SilencedNotificationsDigestCard(
+            config = config,
+            notificationListenerEnabled = permissions.notificationListenerEnabled,
+            onOpenSettingsPermissions = onOpenSettingsPermissions,
+            onClearDigest = onClearSilencedDigest
+        )
+
+        // 1.5 Distraction Craving Heatmap & Low-Dopamine Bedtime Dimmer
+        CravingHeatmapCard(
+            snapshot = uniqueUpgrades,
+            onAutoArmDangerZone = onAutoArmDangerZone,
+            onToggleLowDopamineDimmer = onToggleLowDopamineDimmer
+        )
+
         // 2. Local Privacy Guarantee Card
         GlassCard(
             modifier = Modifier
@@ -221,12 +220,12 @@ fun ShieldUsageSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = onOpenAccessibilityDisclosure,
+                        onClick = onOpenSettingsPermissions,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.PrivacyTip, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Disclosure")
+                        Text("Permissions")
                     }
                     OutlinedButton(
                         onClick = onClearLocalHistory,

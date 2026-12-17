@@ -27,6 +27,7 @@ data class PersistentMonitorSnapshot(
     val currentSlot: ResolvedScheduleSlot,
     val streakCount: Long,
     val completedHabitsToday: Int,
+    val totalHabitsToday: Int = 6,
     val freezeTokens: Int,
     val shieldAutoBlockActive: Boolean,
     val scheduleAlertsEnabled: Boolean
@@ -104,7 +105,8 @@ object ForegroundServiceNotificationManager {
         }
 
         val freezeTag = if (snapshot.freezeTokens > 0) " \u2022 ${snapshot.freezeTokens}\u2744" else ""
-        val body = "Streak ${snapshot.streakCount}d (${snapshot.completedHabitsToday}/6$freezeTag) \u2022 $shieldTag$alarmTag"
+        val totalHabits = snapshot.totalHabitsToday.coerceAtLeast(1)
+        val body = "Streak ${snapshot.streakCount}d (${snapshot.completedHabitsToday}/$totalHabits$freezeTag) \u2022 $shieldTag$alarmTag"
         val signature = "$title|$body"
 
         val notification = buildPersistentNotificationInternal(appCtx, title, body)

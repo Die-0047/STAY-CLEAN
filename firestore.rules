@@ -38,7 +38,7 @@ service cloud.firestore {
 
     function isValidTrackerState(data, userId) {
       return data.userId is string && data.userId == userId &&
-             data.dayMode is string && data.dayMode in ['weekday', 'sunday'] &&
+             data.dayMode is string && data.dayMode in ['weekday', 'sunday', 'custom'] &&
              data.themeMode is string && data.themeMode in ['dark', 'light'] &&
              data.countdownTitle is string && data.countdownTitle.size() >= 1 && data.countdownTitle.size() <= 40 &&
              isValidIsoDate(data.countdownDateIso) &&
@@ -62,7 +62,7 @@ service cloud.firestore {
 
     function isValidScheduleBlock(data, userId) {
       return data.userId is string && data.userId == userId &&
-             data.dayMode is string && data.dayMode in ['weekday', 'sunday'] &&
+             data.dayMode is string && data.dayMode in ['weekday', 'sunday', 'custom'] &&
              isValidTimeHHmm(data.startTime) &&
              isValidTimeHHmm(data.endTime) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&

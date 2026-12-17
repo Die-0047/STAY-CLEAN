@@ -170,21 +170,6 @@
                 android:textSize="22sp"
                 android:textStyle="bold" />
         </LinearLayout>
-
-        <Button
-            android:id="@+id/btn_emergency_1m"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="40dp"
-            android:background="@drawable/bg_overlay_secondary_btn"
-            android:paddingStart="18dp"
-            android:paddingEnd="18dp"
-            android:stateListAnimator="@null"
-            android:text="Quick 1m Emergency"
-            android:textAllCaps="false"
-            android:textColor="#CBD5E1"
-            android:textSize="13sp" />
     </FrameLayout>
 
     <!-- STEP 2: Pause Decision & Live Screen Time -->

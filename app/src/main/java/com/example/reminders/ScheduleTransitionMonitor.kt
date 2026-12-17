@@ -137,14 +137,16 @@ object ScheduleTransitionMonitor {
         val cal = Calendar.getInstance()
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         if (hour < 21) return
-        if (prefs.cachedTodayCompletedHabits >= 4) return
+        val totalHabits = prefs.cachedTodayTotalHabits.coerceAtLeast(1)
+        val requiredCount = com.example.data.requiredHabitsForStreak(totalHabits)
+        if (prefs.cachedTodayCompletedHabits >= requiredCount) return
 
         val today = todayIsoDate(cal)
         val sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (sp.getString(KEY_LAST_STREAK_NUDGE_DATE, null) == today) return
 
         sp.edit().putString(KEY_LAST_STREAK_NUDGE_DATE, today).apply()
-        val needed = (4 - prefs.cachedTodayCompletedHabits).coerceAtLeast(1)
+        val needed = (requiredCount - prefs.cachedTodayCompletedHabits).coerceAtLeast(1)
         val streakText = if (prefs.cachedStreakCount > 0L) {
             "Protect your ${prefs.cachedStreakCount}-day streak!"
         } else {
@@ -155,7 +157,7 @@ object ScheduleTransitionMonitor {
         } else {
             ""
         }
-        val body = "Complete $needed more daily habit${if (needed == 1) "" else "s"} before midnight (${prefs.cachedTodayCompletedHabits}/6 done).$freezeHint"
+        val body = "Complete $needed more daily habit${if (needed == 1) "" else "s"} before midnight (${prefs.cachedTodayCompletedHabits}/$totalHabits done).$freezeHint"
 
         ForegroundServiceNotificationManager.postStreakNotification(
             context = appCtx,

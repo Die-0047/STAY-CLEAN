@@ -70,12 +70,29 @@ data class DevicePreferences(
     val cachedStreakCount: Long = 0L,
     val cachedTodayCompletedHabits: Int = 0,
     val ambientSoundscapeId: String = "off",
+    val ambientVolume: Float = 0.65f,
     val streakFreezeTokens: Int = 1,
     val autoUseStreakFreeze: Boolean = true,
     val lastFreezeAwardedMilestone: Long = 0L,
     val lastFreezeUsedDate: String = "",
-    val savedFlashcards: List<SavedFlashcard> = emptyList()
+    val savedFlashcards: List<SavedFlashcard> = emptyList(),
+    val profileDisplayName: String = "",
+    val profileBio: String = "",
+    val profileExamTarget: String = "CBSE Class 10 Boards",
+    val profileAvatarUpdatedAtMs: Long = 0L,
+    val livingBackdropEnabled: Boolean = true,
+    val customHabits: List<CustomHabitItem> = defaultCustomHabits(),
+    val activeCustomDayPresetId: String = CustomDayPreset.EXTRA_STUDY.id,
+    val cachedTodayTotalHabits: Int = 6
 ) {
+    fun completedHabitsCount(todayIso: String = todayIsoDate()): Int =
+        customHabits.count { it.isDoneToday(todayIso) }
+
+    fun totalHabitsCount(): Int = customHabits.size.coerceAtLeast(1)
+
+    fun activeCustomDayPreset(): CustomDayPreset =
+        CustomDayPreset.fromId(activeCustomDayPresetId)
+
     fun allSounds(): List<SoundOption> = BUNDLED_SOUNDS + customSounds
 
     fun activeSound(): SoundOption =
@@ -115,11 +132,20 @@ class DevicePreferencesRepository(context: Context) {
         val CACHED_STREAK_COUNT = longPreferencesKey("cached_streak_count")
         val CACHED_TODAY_HABITS = intPreferencesKey("cached_today_completed_habits")
         val AMBIENT_SOUNDSCAPE = stringPreferencesKey("ambient_soundscape_id")
+        val AMBIENT_VOLUME = floatPreferencesKey("ambient_volume")
         val STREAK_FREEZE_TOKENS = intPreferencesKey("streak_freeze_tokens")
         val AUTO_USE_STREAK_FREEZE = booleanPreferencesKey("auto_use_streak_freeze")
         val LAST_FREEZE_MILESTONE = longPreferencesKey("last_freeze_milestone")
         val LAST_FREEZE_USED_DATE = stringPreferencesKey("last_freeze_used_date")
         val SAVED_FLASHCARDS_JSON = stringPreferencesKey("saved_flashcards_json")
+        val PROFILE_DISPLAY_NAME = stringPreferencesKey("profile_display_name")
+        val PROFILE_BIO = stringPreferencesKey("profile_bio")
+        val PROFILE_EXAM_TARGET = stringPreferencesKey("profile_exam_target")
+        val PROFILE_AVATAR_UPDATED_AT = longPreferencesKey("profile_avatar_updated_at_ms")
+        val LIVING_BACKDROP_ENABLED = booleanPreferencesKey("living_backdrop_enabled")
+        val CUSTOM_HABITS_JSON = stringPreferencesKey("custom_habits_json")
+        val ACTIVE_CUSTOM_DAY_PRESET_ID = stringPreferencesKey("active_custom_day_preset_id")
+        val CACHED_TODAY_TOTAL_HABITS = intPreferencesKey("cached_today_total_habits")
     }
 
     val preferencesFlow: Flow<DevicePreferences> = appContext.aspectDevicePrefs.data.map { prefs ->
@@ -159,13 +185,22 @@ class DevicePreferencesRepository(context: Context) {
             cachedCountdownTitle = prefs[Keys.CACHED_COUNTDOWN_TITLE] ?: "17 Feb",
             cachedCountdownDateIso = prefs[Keys.CACHED_COUNTDOWN_DATE] ?: defaultCountdownIsoDate(),
             cachedStreakCount = prefs[Keys.CACHED_STREAK_COUNT] ?: 0L,
-            cachedTodayCompletedHabits = (prefs[Keys.CACHED_TODAY_HABITS] ?: 0).coerceIn(0, 6),
+            cachedTodayCompletedHabits = (prefs[Keys.CACHED_TODAY_HABITS] ?: 0).coerceIn(0, 20),
             ambientSoundscapeId = prefs[Keys.AMBIENT_SOUNDSCAPE] ?: "off",
+            ambientVolume = (prefs[Keys.AMBIENT_VOLUME] ?: 0.65f).coerceIn(0f, 1f),
             streakFreezeTokens = (prefs[Keys.STREAK_FREEZE_TOKENS] ?: 1).coerceIn(0, 3),
             autoUseStreakFreeze = prefs[Keys.AUTO_USE_STREAK_FREEZE] ?: true,
             lastFreezeAwardedMilestone = prefs[Keys.LAST_FREEZE_MILESTONE] ?: 0L,
             lastFreezeUsedDate = prefs[Keys.LAST_FREEZE_USED_DATE] ?: "",
-            savedFlashcards = decodeFlashcards(prefs[Keys.SAVED_FLASHCARDS_JSON])
+            savedFlashcards = decodeFlashcards(prefs[Keys.SAVED_FLASHCARDS_JSON]),
+            profileDisplayName = prefs[Keys.PROFILE_DISPLAY_NAME] ?: "",
+            profileBio = prefs[Keys.PROFILE_BIO] ?: "",
+            profileExamTarget = prefs[Keys.PROFILE_EXAM_TARGET] ?: "CBSE Class 10 Boards",
+            profileAvatarUpdatedAtMs = prefs[Keys.PROFILE_AVATAR_UPDATED_AT] ?: 0L,
+            livingBackdropEnabled = prefs[Keys.LIVING_BACKDROP_ENABLED] ?: true,
+            customHabits = decodeCustomHabits(prefs[Keys.CUSTOM_HABITS_JSON]),
+            activeCustomDayPresetId = prefs[Keys.ACTIVE_CUSTOM_DAY_PRESET_ID] ?: CustomDayPreset.EXTRA_STUDY.id,
+            cachedTodayTotalHabits = (prefs[Keys.CACHED_TODAY_TOTAL_HABITS] ?: 6).coerceIn(1, 20)
         )
     }
 
@@ -209,6 +244,10 @@ class DevicePreferencesRepository(context: Context) {
 
     suspend fun setCircadianAutoThemeEnabled(enabled: Boolean) {
         appContext.aspectDevicePrefs.edit { it[Keys.CIRCADIAN_AUTO_THEME] = enabled }
+    }
+
+    suspend fun setLivingBackdropEnabled(enabled: Boolean) {
+        appContext.aspectDevicePrefs.edit { it[Keys.LIVING_BACKDROP_ENABLED] = enabled }
     }
 
     suspend fun saveCustomTheme(theme: CustomThemePreset) {
@@ -280,6 +319,10 @@ class DevicePreferencesRepository(context: Context) {
 
     suspend fun setAmbientSoundscape(soundscapeId: String) {
         appContext.aspectDevicePrefs.edit { it[Keys.AMBIENT_SOUNDSCAPE] = soundscapeId }
+    }
+
+    suspend fun setAmbientVolume(volume: Float) {
+        appContext.aspectDevicePrefs.edit { it[Keys.AMBIENT_VOLUME] = volume.coerceIn(0f, 1f) }
     }
 
     suspend fun setAutoUseStreakFreeze(enabled: Boolean) {
@@ -371,7 +414,8 @@ class DevicePreferencesRepository(context: Context) {
         countdownTitle: String,
         countdownDateIso: String,
         streakCount: Long,
-        completedHabitsToday: Int = 0
+        completedHabitsToday: Int = 0,
+        totalHabitsToday: Int = 6
     ) {
         val encodedAll = encodeScheduleWindows(allWindows)
         appContext.aspectDevicePrefs.edit { prefs ->
@@ -379,7 +423,141 @@ class DevicePreferencesRepository(context: Context) {
             prefs[Keys.CACHED_COUNTDOWN_TITLE] = countdownTitle
             prefs[Keys.CACHED_COUNTDOWN_DATE] = countdownDateIso
             prefs[Keys.CACHED_STREAK_COUNT] = streakCount
-            prefs[Keys.CACHED_TODAY_HABITS] = completedHabitsToday.coerceIn(0, 6)
+            prefs[Keys.CACHED_TODAY_HABITS] = completedHabitsToday.coerceIn(0, 20)
+            prefs[Keys.CACHED_TODAY_TOTAL_HABITS] = totalHabitsToday.coerceIn(1, 20)
+        }
+    }
+
+    suspend fun setActiveCustomDayPreset(presetId: String) {
+        val validId = CustomDayPreset.fromId(presetId).id
+        appContext.aspectDevicePrefs.edit { prefs ->
+            prefs[Keys.ACTIVE_CUSTOM_DAY_PRESET_ID] = validId
+        }
+    }
+
+    suspend fun toggleCustomHabit(
+        habitId: String,
+        done: Boolean,
+        todayIso: String = todayIsoDate()
+    ): List<CustomHabitItem> {
+        var updatedList: List<CustomHabitItem> = emptyList()
+        appContext.aspectDevicePrefs.edit { prefs ->
+            val current = decodeCustomHabits(prefs[Keys.CUSTOM_HABITS_JSON])
+            updatedList = current.map { item ->
+                if (item.id == habitId) {
+                    item.copy(doneDateIso = if (done) todayIso else "")
+                } else {
+                    item
+                }
+            }
+            prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(updatedList)
+        }
+        return updatedList
+    }
+
+    suspend fun markWaterHabitDoneIfPresent(todayIso: String = todayIsoDate()): List<CustomHabitItem> {
+        var updatedList: List<CustomHabitItem> = emptyList()
+        appContext.aspectDevicePrefs.edit { prefs ->
+            val current = decodeCustomHabits(prefs[Keys.CUSTOM_HABITS_JSON])
+            updatedList = current.map { item ->
+                if (item.id == "hab_2" || item.label.contains("water", ignoreCase = true)) {
+                    item.copy(doneDateIso = todayIso)
+                } else {
+                    item
+                }
+            }
+            prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(updatedList)
+        }
+        return updatedList
+    }
+
+    suspend fun addCustomHabit(label: String, category: String = "Study"): CustomHabitItem? {
+        val cleanLabel = label.trim().take(80)
+        if (cleanLabel.isEmpty()) return null
+        val cleanCat = category.trim().take(24).ifEmpty { "Study" }
+        val newItem = CustomHabitItem(
+            id = "hab_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+            label = cleanLabel,
+            category = cleanCat,
+            doneDateIso = ""
+        )
+        appContext.aspectDevicePrefs.edit { prefs ->
+            val current = decodeCustomHabits(prefs[Keys.CUSTOM_HABITS_JSON]).toMutableList()
+            if (current.size < 16) {
+                current.add(newItem)
+                prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(current)
+            }
+        }
+        return newItem
+    }
+
+    suspend fun updateCustomHabit(habitId: String, label: String, category: String) {
+        val cleanLabel = label.trim().take(80)
+        if (cleanLabel.isEmpty()) return
+        val cleanCat = category.trim().take(24).ifEmpty { "Study" }
+        appContext.aspectDevicePrefs.edit { prefs ->
+            val updated = decodeCustomHabits(prefs[Keys.CUSTOM_HABITS_JSON]).map { item ->
+                if (item.id == habitId) item.copy(label = cleanLabel, category = cleanCat) else item
+            }
+            prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(updated)
+        }
+    }
+
+    suspend fun deleteCustomHabit(habitId: String): Boolean {
+        var deleted = false
+        appContext.aspectDevicePrefs.edit { prefs ->
+            val current = decodeCustomHabits(prefs[Keys.CUSTOM_HABITS_JSON])
+            if (current.size > 1) {
+                val updated = current.filterNot { it.id == habitId }
+                if (updated.size != current.size) {
+                    prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(updated)
+                    deleted = true
+                }
+            }
+        }
+        return deleted
+    }
+
+    suspend fun replaceAllCustomHabits(newHabits: List<CustomHabitItem>) {
+        val cleaned = newHabits
+            .mapNotNull { h ->
+                val lbl = h.label.trim().take(80)
+                if (lbl.isEmpty()) null
+                else h.copy(
+                    id = h.id.ifBlank { "hab_${UUID.randomUUID().toString().replace("-", "").take(10)}" },
+                    label = lbl,
+                    category = h.category.trim().take(24).ifEmpty { "Study" }
+                )
+            }
+            .take(16)
+        if (cleaned.isEmpty()) return
+        appContext.aspectDevicePrefs.edit { prefs ->
+            prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(cleaned)
+        }
+    }
+
+    suspend fun resetCustomHabitsToDefault() {
+        appContext.aspectDevicePrefs.edit { prefs ->
+            prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(defaultCustomHabits())
+        }
+    }
+
+    suspend fun clearAllCustomHabitChecks() {
+        appContext.aspectDevicePrefs.edit { prefs ->
+            val cleared = decodeCustomHabits(prefs[Keys.CUSTOM_HABITS_JSON]).map { it.copy(doneDateIso = "") }
+            prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(cleared)
+        }
+    }
+
+    suspend fun seedCustomHabitsFromCloudFlagsIfUnset(flags: List<Boolean>, todayIso: String) {
+        appContext.aspectDevicePrefs.edit { prefs ->
+            if (prefs[Keys.CUSTOM_HABITS_JSON].isNullOrBlank()) {
+                val seeded = defaultCustomHabits().mapIndexed { idx, item ->
+                    val done = flags.getOrNull(idx) == true
+                    item.copy(doneDateIso = if (done) todayIso else "")
+                }
+                prefs[Keys.CUSTOM_HABITS_JSON] = encodeCustomHabits(seeded)
+            }
         }
     }
 
@@ -400,6 +578,24 @@ class DevicePreferencesRepository(context: Context) {
         appContext.aspectDevicePrefs.edit { prefs ->
             val updated = decodeFlashcards(prefs[Keys.SAVED_FLASHCARDS_JSON]).filterNot { it.id == id }
             prefs[Keys.SAVED_FLASHCARDS_JSON] = encodeFlashcards(updated)
+        }
+    }
+
+    suspend fun saveUserProfile(
+        displayName: String,
+        bio: String,
+        examTarget: String
+    ) {
+        appContext.aspectDevicePrefs.edit { prefs ->
+            prefs[Keys.PROFILE_DISPLAY_NAME] = displayName.trim().take(40)
+            prefs[Keys.PROFILE_BIO] = bio.trim().take(100)
+            prefs[Keys.PROFILE_EXAM_TARGET] = examTarget.trim().take(60)
+        }
+    }
+
+    suspend fun setProfileAvatarUpdatedAtMs(timestampMs: Long) {
+        appContext.aspectDevicePrefs.edit { prefs ->
+            prefs[Keys.PROFILE_AVATAR_UPDATED_AT] = timestampMs.coerceAtLeast(0L)
         }
     }
 
@@ -569,6 +765,39 @@ class DevicePreferencesRepository(context: Context) {
                     put("secondaryHex", t.secondaryHex)
                     put("tertiaryHex", t.tertiaryHex)
                     put("cardAlpha", t.cardAlpha.toDouble())
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeCustomHabits(json: String?): List<CustomHabitItem> {
+        if (json.isNullOrBlank()) return defaultCustomHabits()
+        val parsed = runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val label = obj.optString("label").takeIf { it.isNotBlank() } ?: continue
+                    val category = obj.optString("category", "Study").ifBlank { "Study" }
+                    val doneDate = obj.optString("doneDateIso", "")
+                    add(CustomHabitItem(id = id, label = label, category = category, doneDateIso = doneDate))
+                }
+            }
+        }.getOrDefault(emptyList())
+        return parsed.ifEmpty { defaultCustomHabits() }
+    }
+
+    private fun encodeCustomHabits(items: List<CustomHabitItem>): String {
+        val arr = JSONArray()
+        items.forEach { h ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", h.id)
+                    put("label", h.label)
+                    put("category", h.category)
+                    put("doneDateIso", h.doneDateIso)
                 }
             )
         }
